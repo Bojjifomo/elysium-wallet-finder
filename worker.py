@@ -118,18 +118,19 @@ class Worker:
                     self.log("Rank: re-ranking what is already priced with the current rules…")
                     self.log(f"Ranked {Scorer(con, call_rpc, cfg, self.log).rerank():,} wallets")
                     self.publish(con, cfg)
+                cap = int(float(cfg.get("RPC_CALLS_PER_DAY") or 0))
+                over_cap = cap > 0 and calls_today(con) >= cap
                 self.state = "syncing"
                 self.log("Sync: scanning new LP activity…")
                 res = indexer.sync(con, rpc, cfg, self.log, max_segments=SEGMENTS_PER_CYCLE,
-                                   stop=lambda: self._stop, call_rpc=call_rpc)
+                                   stop=lambda: self._stop, call_rpc=call_rpc, backfill=not over_cap)
                 self.progress = res
-                if not res["done"]:
+                if not res["done"] and not over_cap:
                     left = res["back"] - res["target"]
                     self.log(f"Backfill: {left:,} blocks of history still to load")
                     wait = 1
                 self.state = "scoring"
                 self.log("Score: pricing positions and ranking wallets…")
-                cap = int(float(cfg.get("RPC_CALLS_PER_DAY") or 0))
                 used = calls_today(con) + rpc.calls + (call_rpc.calls if call_rpc is not rpc else 0)
                 budget = max(0, cap - used) if cap > 0 else None
                 out = Scorer(con, call_rpc, cfg, self.log).run(stop=lambda: self._stop, budget=budget)
