@@ -15,7 +15,8 @@ from db import get_meta, set_meta
 ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 VIEWS = ("raw", "real", "d1raw", "d1real")
 SETTING_KEYS = ("RPC_URL", "CALL_RPC_URL", "VERCEL_PUBLISH_URL", "VERCEL_BLOB_TOKEN", "BACKFILL_DAYS", "METRIC_DAYS", "ACTIVE_DAYS",
-                "SELL_SLIPPAGE_PCT", "MIN_CLOSED", "MULTIDAY_HOURS", "EARLY_MINUTES", "SCORE_POSITIONS_PER_RUN", "RPC_WORKERS", "SYNC_MINUTES", "PUBLISH_MINUTES",
+                "SELL_SLIPPAGE_PCT", "MIN_CLOSED", "MULTIDAY_HOURS", "EARLY_MINUTES", "SCORE_POSITIONS_PER_RUN",
+                "HISTORY_POSITIONS_PER_RUN", "PRICE_BOTS", "RPC_WORKERS", "SYNC_MINUTES", "PUBLISH_MINUTES",
                 "RPC_CALLS_PER_DAY", "CALL_SPLIT")
 SECRET_KEYS = ("RPC_URL", "CALL_RPC_URL", "VERCEL_PUBLISH_URL", "VERCEL_BLOB_TOKEN")
 _cache = {}
@@ -239,3 +240,80 @@ def set_label(con, addr, label=None, notes=None, starred=None, source="manual", 
 def delete_label(con, addr):
     con.execute("DELETE FROM labels WHERE addr=?", (addr.lower(),))
     con.commit()
+
+
+def filter_rows(con, rows, copyable=False, min_size=0, min_win=0, pool=None):
+    """Filter ranked wallet rows by copyability, size, win rate, or active pool/symbol."""
+    out = rows
+    if copyable:
+        out = [r for r in out if r.get("copy") == "✓"]
+    if min_size and min_size > 0:
+        out = [r for r in out if (r.get("size") or 0) >= min_size]
+    if min_win and min_win > 0:
+        out = [r for r in out if (r.get("win") or 0) >= min_win]
+    if pool:
+        q = pool.strip().lower()
+        if q.startswith("0x"):
+            pool_ids = {r[0] for r in con.execute("SELECT id FROM pools WHERE LOWER(id)=?", (q,))}
+        else:
+            pool_ids = {r[0] for r in con.execute(
+                """SELECT p.id FROM pools p
+                   LEFT JOIN tokens t0 ON t0.addr = p.c0
+                   LEFT JOIN tokens t1 ON t1.addr = p.c1
+                   WHERE LOWER(IFNULL(t0.symbol,'')) LIKE ? OR LOWER(IFNULL(t1.symbol,'')) LIKE ?""",
+                (f"%{q}%", f"%{q}%"),
+            )}
+        if not pool_ids:
+            return []
+        ph = ",".join("?" * len(pool_ids))
+        owners = {r[0] for r in con.execute(
+            f"SELECT DISTINCT owner FROM positions WHERE pool IN ({ph}) AND owner IS NOT NULL",
+            tuple(pool_ids),
+        )}
+        out = [r for r in out if r["addr"] in owners]
+    return out
+
+
+def db_stats(con):
+    """Diagnostics on wallets.db: table sizes, pricing breakdown, oracle cache, and indexes."""
+    n = lambda q: con.execute(q).fetchone()[0]  # noqa: E731
+    db_file = None
+    for _, name, path in con.execute("PRAGMA database_list"):
+        if name == "main" and path:
+            db_file = path
+    import os
+    size_mb = round(os.path.getsize(db_file) / (1024 * 1024), 2) if db_file and os.path.exists(db_file) else None
+    ev_states = {str(r[0]): r[1] for r in con.execute("SELECT v_state, COUNT(*) FROM events GROUP BY v_state")}
+    pos_states = {str(r[0]): r[1] for r in con.execute("SELECT valued, COUNT(*) FROM positions GROUP BY valued")}
+    indexes = [r[0] for r in con.execute(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+    return {
+        "db_file": db_file,
+        "size_mb": size_mb,
+        "tables": {
+            "events": n("SELECT COUNT(*) FROM events"),
+            "transfers": n("SELECT COUNT(*) FROM transfers"),
+            "positions": n("SELECT COUNT(*) FROM positions"),
+            "wallets": n("SELECT COUNT(*) FROM wallets"),
+            "wallets_scored": n("SELECT COUNT(*) FROM wallets WHERE score IS NOT NULL"),
+            "pools": n("SELECT COUNT(*) FROM pools"),
+            "tokens": n("SELECT COUNT(*) FROM tokens"),
+            "eth_prices_buckets": n("SELECT COUNT(*) FROM eth_prices"),
+            "labels": n("SELECT COUNT(*) FROM labels"),
+        },
+        "events_by_v_state": {
+            "unpriced_0": ev_states.get("0", 0),
+            "priced_1": ev_states.get("1", 0),
+            "unpriceable_2": ev_states.get("2", 0),
+        },
+        "positions_by_valued": {
+            "unpriced_0": pos_states.get("0", 0),
+            "priced_1": pos_states.get("1", 0),
+            "unpriceable_2": pos_states.get("2", 0),
+            "launch_flagged": n("SELECT COUNT(*) FROM positions WHERE IFNULL(launch, 0) = 1"),
+        },
+        "rpc_today": _calls_today(con),
+        "price_queue": get_meta(con, "price_queue") or 0,
+        "history_queue": get_meta(con, "history_queue") or 0,
+        "indexes": indexes,
+    }

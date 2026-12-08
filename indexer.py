@@ -84,6 +84,47 @@ def classify_sender(con, rpc, addr, cache):
     return cache[addr]
 
 
+def classify_senders_batch(con, rpc, addrs, cache):
+    """Batch-classify unknown ModifyLiquidity senders in 1 batch eth_getCode + 1 multicall."""
+    todo = sorted({a.lower() for a in addrs if a.lower() not in cache})
+    if not todo:
+        return
+    unknown = []
+    for a in todo:
+        if a in config.V4_PMS:
+            cache[a] = "pm"
+        else:
+            unknown.append(a)
+    if not unknown:
+        return
+    codes = rpc.batch([("eth_getCode", [a, "latest"]) for a in unknown])
+    contracts = []
+    for a, code in zip(unknown, codes):
+        if isinstance(code, Exception):
+            continue
+        if not code or code in ("0x", "0x0"):
+            cache[a] = "eoa"
+        else:
+            contracts.append(a)
+    if not contracts:
+        return
+    calls = []
+    for a in contracts:
+        calls += [(a, "0x" + C.SEL_NEXT_TOKEN_ID), (a, "0x" + C.SEL_POOL_MANAGER)]
+    try:
+        res = multicall(rpc, calls, "latest")
+    except Exception:  # noqa: BLE001 - fall back to per-sender classify_sender
+        return
+    now = int(time.time())
+    for j, a in enumerate(contracts):
+        nxt, pm = res[2 * j], res[2 * j + 1]
+        ok = bool(nxt and nxt != "0x" and pm and pm[-40:] == config.POOL_MANAGER[-40:])
+        cache[a] = "pm" if ok else "skip"
+        if ok:
+            con.execute("INSERT OR IGNORE INTO venues(addr, kind, label, seen) VALUES(?, 'v4', 'discovered', ?)",
+                        (a, now))
+
+
 def scan_segment(con, rpc, start, end, chunk, log):
     pms = position_managers(con)
     v3 = set(config.V3_NPM)
@@ -111,6 +152,10 @@ def scan_segment(con, rpc, start, end, chunk, log):
         return int(ts0 + (ts1 - ts0) * (d["block"] - start) / max(1, end - start))
 
     cache = get_meta(con, "sender_class") or {}
+    # Pre-classify all unknown ModifyLiquidity senders in one batch instead of 3 calls each
+    mod_senders = ["0x" + lg["topics"][2][-40:].lower() for lg in logs
+                   if lg["address"].lower() == config.POOL_MANAGER and lg["topics"][0] == C.MODIFY_LIQUIDITY]
+    classify_senders_batch(con, rpc, mod_senders, cache)
     evs, trs, pools = [], [], []
     skipped = wide = 0
     for lg in logs:
@@ -404,7 +449,7 @@ def refresh_wallets(con):
     """)
 
 
-def sync(con, rpc, cfg, log=print, max_segments=None, stop=lambda: False, call_rpc=None):
+def sync(con, rpc, cfg, log=print, max_segments=None, stop=lambda: False, call_rpc=None, backfill=True):
     """Catch up to the head, then keep filling history back to BACKFILL_DAYS
     (0 = block 1). rpc does eth_getLogs; call_rpc (default: the same) the multicalls."""
     head = int(rpc.call("eth_blockNumber", []), 16) - CONFIRMATIONS
@@ -440,7 +485,7 @@ def sync(con, rpc, cfg, log=print, max_segments=None, stop=lambda: False, call_r
         fwd = e
         set_meta(con, "fwd_block", fwd)
         con.commit()
-    while back > target and not stop() and (max_segments is None or seg < max_segments):
+    while backfill and back > target and not stop() and (max_segments is None or seg < max_segments):
         s = max(target, back - SEGMENT_BLOCKS)
         run(s, back - 1)
         back = s

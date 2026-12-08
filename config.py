@@ -112,6 +112,8 @@ DEFAULTS = {
     "ACTIVE_DAYS": "7",
     "SELL_SLIPPAGE_PCT": "1.0",
     "SCORE_POSITIONS_PER_RUN": "4000",
+    "HISTORY_POSITIONS_PER_RUN": "200",
+    "PRICE_BOTS": "0",
     "RPC_CALLS_PER_DAY": "0",
     "CALL_SPLIT": "share",
     # A young chain: one closed position is enough to show up. Raise it in

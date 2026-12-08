@@ -66,8 +66,10 @@ def cmd_top(args, cfg):
     con = db.connect()
     view = ("d1" if args.d1 else "") + ("real" if args.real else "raw")
     rows, _ = queries.wallet_rows(con, view, args.kind)
+    rows = queries.filter_rows(con, rows, copyable=args.copyable, min_size=args.min_size,
+                               min_win=args.min_win, pool=args.pool)
     if not rows:
-        sys.exit("No scored wallets yet. Run sync and score first.")
+        sys.exit("No matching scored wallets yet. Run sync and score first (or relax filters).")
     if args.json:
         print(json.dumps(rows[:args.n], default=str))
         return
@@ -82,6 +84,11 @@ def cmd_top(args, cfg):
         print(f"{r['rank']:>3} {r['score']:>5.1f}  {r['addr']:<42} {r['kind']:<8} {r['verdict']:<7} {r['net']:>9.0f} "
               f"{r['roi']:>7.1f} {win} {r['dd']:>6.1f} {r.get('trades', r['pos']):>6} {hold_s:>6} {r['copy']:>4}  "
               f"{r.get('style') or ''}")
+
+
+def cmd_db_stats(args, cfg):
+    import queries
+    print(json.dumps(queries.db_stats(db.connect()), indent=2, default=str))
 
 
 def cmd_check(args, cfg):
@@ -438,6 +445,10 @@ def main():
     s.add_argument("-n", type=int, default=30)
     s.add_argument("--real", action="store_true")
     s.add_argument("--1d", dest="d1", action="store_true")
+    s.add_argument("--copyable", action="store_true", help="only human-pace copyable wallets (✓)")
+    s.add_argument("--min-size", type=float, default=0, help="min median trade size, USD")
+    s.add_argument("--min-win", type=float, default=0, help="min win rate, %%")
+    s.add_argument("--pool", help="only wallets active in this pool address or token symbol")
     s.add_argument("--json", action="store_true", help="the rows as JSON")
     s = sub.add_parser("check")
     s.add_argument("wallet")
@@ -445,6 +456,7 @@ def main():
     s.add_argument("--json", action="store_true", help="metrics + latest positions as JSON (no LP Agent call)")
     s.add_argument("--positions", type=int, default=50, help="with --json: how many positions to include")
     sub.add_parser("status", help="sync / scoring / RPC state as JSON")
+    sub.add_parser("db-stats", help="wallets.db size, table counts, pricing breakdown, oracle cache & indexes as JSON")
     s = sub.add_parser("twin", help="wallets whose LP style is closest to this one, as JSON")
     s.add_argument("wallet")
     s.add_argument("-n", type=int, default=20)
@@ -493,7 +505,7 @@ def main():
     if args.cmd is None:
         args = ap.parse_args(["app"])
     {"app": cmd_app, "worker": cmd_worker, "sync": cmd_sync, "score": cmd_score, "top": cmd_top, "check": cmd_check, "import": cmd_import,
-     "status": cmd_status, "twin": cmd_twin, "smart-lp": cmd_smart_lp, "pool-results": cmd_pool_results, "web-check": cmd_web_check,
+     "status": cmd_status, "db-stats": cmd_db_stats, "twin": cmd_twin, "smart-lp": cmd_smart_lp, "pool-results": cmd_pool_results, "web-check": cmd_web_check,
      "set-rpc": cmd_set_rpc, "import-smart-lp": cmd_import_smart_lp, "publish": cmd_publish,
      "compare": cmd_compare, "pools": cmd_pools, "early": cmd_early, "alerts": cmd_alerts}[args.cmd](args, cfg)
     if args.cmd in ("sync", "score"):

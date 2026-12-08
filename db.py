@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (block, log_index)
 );
 CREATE INDEX IF NOT EXISTS ev_pos ON events(pos_key);
+CREATE INDEX IF NOT EXISTS ev_pos_vstate ON events(pos_key, v_state);
 CREATE INDEX IF NOT EXISTS ev_copy ON events(pool, tl, tu, ts);
 
 -- position NFT transfers (mint = from 0x0, burn = to 0x0)
@@ -49,6 +50,11 @@ CREATE TABLE IF NOT EXISTS tokens (
   price_usd REAL, mcap REAL, updated INTEGER
 );
 
+-- cached historical HYPE/USD oracle prices bucketed by block window (reduces archive eth_call subcalls)
+CREATE TABLE IF NOT EXISTS eth_prices (
+  bucket INTEGER PRIMARY KEY, price_usd REAL
+);
+
 CREATE TABLE IF NOT EXISTS positions (
   token_id INTEGER, owner TEXT, pool TEXT, tl INTEGER, tu INTEGER,
   open_block INTEGER, open_ts INTEGER, close_block INTEGER, close_ts INTEGER,
@@ -66,6 +72,8 @@ CREATE TABLE IF NOT EXISTS positions (
 CREATE INDEX IF NOT EXISTS pos_owner ON positions(owner);
 CREATE INDEX IF NOT EXISTS pos_close ON positions(close_ts);
 CREATE INDEX IF NOT EXISTS pos_pool ON positions(pool);
+CREATE INDEX IF NOT EXISTS pos_owner_minted_close ON positions(owner, minted, close_ts);
+CREATE INDEX IF NOT EXISTS pos_valued_minted_close ON positions(valued, minted, close_ts);
 CREATE UNIQUE INDEX IF NOT EXISTS pos_key_uq ON positions(pos_key);
 
 CREATE TRIGGER IF NOT EXISTS ev_poskey AFTER INSERT ON events
@@ -93,6 +101,8 @@ CREATE TABLE IF NOT EXISTS wallets (
   eth_bal REAL, usd_bal REAL, bal_ts INTEGER,
   data TEXT, score REAL, scored_at INTEGER
 );
+CREATE INDEX IF NOT EXISTS wal_score ON wallets(score);
+CREATE INDEX IF NOT EXISTS wal_last_seen ON wallets(last_seen);
 
 CREATE TABLE IF NOT EXISTS labels (
   addr TEXT PRIMARY KEY, label TEXT, notes TEXT, starred INTEGER DEFAULT 0,
@@ -125,6 +135,10 @@ def connect(path=None):
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA synchronous=NORMAL")
+    con.execute("PRAGMA busy_timeout=60000")
+    con.execute("PRAGMA temp_store=MEMORY")
+    con.execute("PRAGMA cache_size=-32000")
+    con.execute("PRAGMA mmap_size=268435456")
     con.executescript(SCHEMA)
     _migrate(con)
     return con

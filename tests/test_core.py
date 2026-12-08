@@ -694,8 +694,8 @@ class ScorerTest(unittest.TestCase):
             self.assertEqual(sc.value_events([1, 2, 3]), 4)  # 4 blocks, 4 calls (not one per position and block)
             blocks = {b: subs for b, subs in rpc.asked}
             self.assertEqual(sorted(blocks), [99, 149, 199, 299])  # each read one block before the events
-            self.assertEqual(len(blocks[99]), 3)  # opened there: 2 ETH prices + the pool, no fee reads
-            self.assertEqual(len(blocks[199]), 3 + 2 * 2)  # closed there: + checkpoint and fee growth per range
+            self.assertEqual(len(blocks[99]), 1)  # USDG/USDC pool opened there: pool slot0 only (oracle skipped, no fee reads)
+            self.assertEqual(len(blocks[199]), 1 + 2 + 1)  # closed there: 1 slot0 + 2 positionInfos + 1 deduped feeGrowth
             rows = con.execute("SELECT token_id, block, v_state, f1, u0, u1 FROM events ORDER BY token_id, block")
             got = [tuple(r) for r in rows]
             self.assertTrue(all(r[2] == 1 for r in got))
@@ -710,6 +710,43 @@ class ScorerTest(unittest.TestCase):
             hist = sc.history_sums(["0x" + "a" * 40], now)["0x" + "a" * 40]["raw"]
             self.assertAlmostEqual(hist["pnl"], 3.0, places=4)  # 1 USDG of fees each
             self.assertEqual((hist["first_ts"], hist["gap"]), (100, 0))
+            con.close()
+
+    def test_unpriceable_skipped_and_eth_cache_and_db_stats(self):
+        import queries
+        bad_pool = "0x" + "88" * 32
+        eth_pool = "0x" + "66" * 32
+        tok_a, tok_b = "0x" + "11" * 20, "0x" + "22" * 20
+        liq = 10 ** 12
+        with tempfile.TemporaryDirectory() as d:
+            con = db.connect(Path(d) / "w.db")
+            con.executemany("INSERT INTO pools(id, c0, c1, fee, spacing, hooks) VALUES(?,?,?,3000,60,?)",
+                            [(bad_pool, tok_a, tok_b, ZERO), (eth_pool, ZERO, tok_a, ZERO)])
+            con.executemany("INSERT INTO tokens(addr, symbol, decimals, supply) VALUES(?,?,?,?)",
+                            [(ZERO, "HYPE", 18, None), (tok_a, "TOKA", 18, 1e5), (tok_b, "TOKB", 18, 1e5)])
+            con.execute("""INSERT INTO positions(token_id, owner, pool, tl, tu, open_block, open_ts, minted)
+                           VALUES(1, ?, ?, -600, 600, 100, 100, 1)""", ("0x" + "a" * 40, bad_pool))
+            con.execute("""INSERT INTO events(block, log_index, tx, ts, token_id, pool, tl, tu, delta)
+                           VALUES(100, 0, '0x', 100, 1, ?, -600, 600, ?)""", (bad_pool, str(liq)))
+            con.execute("""INSERT INTO positions(token_id, owner, pool, tl, tu, open_block, open_ts, minted)
+                           VALUES(2, ?, ?, -600, 600, 100, 100, 1)""", ("0x" + "a" * 40, eth_pool))
+            con.execute("""INSERT INTO events(block, log_index, tx, ts, token_id, pool, tl, tu, delta)
+                           VALUES(100, 1, '0x', 100, 2, ?, -600, 600, ?)""", (eth_pool, str(liq)))
+            con.execute("INSERT INTO eth_prices(bucket, price_usd) VALUES(0, 30.0)")
+            con.commit()
+            rpc = FakeStateView(liq, C.Q96)
+            sc = S.Scorer(con, rpc, dict(config.DEFAULTS), log=lambda *a: None)
+            self.assertEqual(sc.value_events([1]), 0)
+            self.assertEqual(con.execute("SELECT v_state FROM events WHERE token_id=1").fetchone()[0], 2)
+            self.assertEqual(sc.value_events([2]), 1)
+            self.assertEqual(len(rpc.asked[0][1]), 1)
+            self.assertEqual(con.execute("SELECT v_state, u0 FROM events WHERE token_id=2").fetchone()[:2], (1, 30.0))
+            st = queries.db_stats(con)
+            self.assertEqual(st["tables"]["eth_prices_buckets"], 1)
+            self.assertEqual(st["events_by_v_state"]["unpriceable_2"], 1)
+            self.assertEqual(st["events_by_v_state"]["priced_1"], 1)
+            self.assertIn("pos_owner_minted_close", st["indexes"])
+            self.assertIn("ev_pos_vstate", st["indexes"])
             con.close()
 
     def test_sample_counts_trades(self):
