@@ -499,15 +499,34 @@ def main():
     s.add_argument("--hours", type=float, default=6)
     s.add_argument("-n", type=int, default=10)
     s.add_argument("--real", action="store_true")
+    s = sub.add_parser("dna", help="reverse-engineer a single LP wallet's Strategy DNA as JSON")
+    s.add_argument("wallet", help="wallet address (0x...)")
+    s.add_argument("--days", type=int, default=30)
+    s = sub.add_parser("playbook", help="aggregate Strategy DNA across the top consistent LP wallets as JSON")
+    s.add_argument("--days", type=int, default=30)
+    s.add_argument("-n", "--limit", type=int, default=15)
+    s.add_argument("--min-closed", type=int, default=5)
     args = ap.parse_args()
     cfg = config.load_env()
     t = time.time()
     if args.cmd is None:
         args = ap.parse_args(["app"])
+
+    def cmd_dna(a, _cfg):
+        import strategy_dna
+        con = db.connect()
+        print(json.dumps(strategy_dna.wallet_strategy_dna(con, a.wallet, days=a.days), indent=2))
+
+    def cmd_playbook(a, _cfg):
+        import strategy_dna
+        con = db.connect()
+        print(json.dumps(strategy_dna.top_wallets_playbook(con, limit=a.limit, days=a.days, min_closed=a.min_closed), indent=2))
+
     {"app": cmd_app, "worker": cmd_worker, "sync": cmd_sync, "score": cmd_score, "top": cmd_top, "check": cmd_check, "import": cmd_import,
      "status": cmd_status, "db-stats": cmd_db_stats, "twin": cmd_twin, "smart-lp": cmd_smart_lp, "pool-results": cmd_pool_results, "web-check": cmd_web_check,
      "set-rpc": cmd_set_rpc, "import-smart-lp": cmd_import_smart_lp, "publish": cmd_publish,
-     "compare": cmd_compare, "pools": cmd_pools, "early": cmd_early, "alerts": cmd_alerts}[args.cmd](args, cfg)
+     "compare": cmd_compare, "pools": cmd_pools, "early": cmd_early, "alerts": cmd_alerts,
+     "dna": cmd_dna, "playbook": cmd_playbook}[args.cmd](args, cfg)
     if args.cmd in ("sync", "score"):
         print(f"done in {time.time() - t:.0f}s")
 

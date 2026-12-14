@@ -1317,8 +1317,8 @@ def main():
                     f'position returns (median <b>{fee}%</b>: pool fee + {stt.get("slippage", 1)}% slippage), and the '
                     f'board is re-ranked on those numbers.</div>', unsafe_allow_html=True)
     real = st.session_state.get("real", False)
-    t_multi, t_degen, t_day, t_pools, t_twin, t_watch, t_early, t_set = st.tabs(
-        ["Multiday", "Degen", "Last 24h", "Pools", "Twin finder", "Watchlist", "Early", "Settings"])
+    t_multi, t_degen, t_day, t_pools, t_dna, t_twin, t_watch, t_early, t_set = st.tabs(
+        ["Multiday", "Degen", "Last 24h", "Pools", "🧬 Strategy DNA", "Twin finder", "Watchlist", "Early", "Settings"])
     for tab, kind in ((t_multi, "multiday"), (t_degen, "degen")):
         with tab:
             live_board("real" if real else "raw", kind, kind=kind)
@@ -1328,6 +1328,8 @@ def main():
         live_board("d1real" if real else "d1raw", "day", top=100)
     with t_pools:
         pools_tab()
+    with t_dna:
+        strategy_dna_tab()
     with t_twin:
         twins()
     with t_watch:
@@ -1336,6 +1338,55 @@ def main():
         early_tab()
     with t_set:
         settings()
+
+
+def strategy_dna_tab():
+    import strategy_dna
+    st.subheader("🧬 LP Smart Money Strategy DNA")
+    c1, c2, c3 = st.columns(3)
+    days = c1.selectbox("Window (hari)", [7, 14, 30, 90], index=2, key="dna_days")
+    min_cl = c2.number_input("Min posisi closed", min_value=2, max_value=50, value=5, step=1, key="dna_min_cl")
+    excl_trap = c3.checkbox("Buang Investor-A Trap", value=True, key="dna_excl_trap")
+    con = db.connect()
+    pb = strategy_dna.top_wallets_playbook(con, limit=15, days=int(days), min_closed=int(min_cl), exclude_traps=excl_trap)
+    coh = pb["cohort"]
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Wallet Konsisten", f"{coh['wallets_studied']}", f"−{coh['traps_filtered_out']} trap")
+    m2.metric("Dominant Style", coh["dominant_archetype"])
+    m3.metric("Median Range", f"{coh['median_range_pct']}%" if coh["median_range_pct"] is not None else "–")
+    m4.metric("Median Hold", f"{coh['median_hold_hours']}j" if coh["median_hold_hours"] is not None else "–")
+    m5.metric("Median Fee Share", f"{coh['median_fee_share_pct']}%" if coh["median_fee_share_pct"] is not None else "–")
+
+    wallets = pb["wallets"]
+    if wallets:
+        rows = [{
+            "Wallet": w["addr"][:8] + "…" + w["addr"][-4:],
+            "Style": w["range_archetype"],
+            "Alpha": w["alpha_source"],
+            "Verdict": w["verdict"],
+            "Closed": w["n_closed"],
+            "Win%": w["win_rate_pct"],
+            "Payoff": f"{w['payoff_ratio']}x" if w["payoff_ratio"] is not None else "∞",
+            "Exp/pos ($)": w["expectancy_usd"],
+            "PnL ($)": w["total_pnl_usd"],
+            "Fee%": w["fee_share_pct"],
+            "Range%": w["median_range_pct"],
+            "Hold(j)": w["median_hold_hours"],
+        } for w in wallets]
+        st.dataframe(rows, use_container_width=True, hide_index=True)
+
+    st.markdown("---")
+    opts = [w["addr"] for w in wallets]
+    pick = st.selectbox("Pilih wallet untuk bedah DNA detail", ["(ketik manual di bawah)"] + opts, key="dna_pick")
+    manual = st.text_input("Atau paste alamat wallet 0x…", value="" if pick != "(ketik manual di bawah)" else "", key="dna_manual")
+    target = manual.strip() if manual.strip() else (pick if pick != "(ketik manual di bawah)" else "")
+    if target:
+        dna = strategy_dna.wallet_strategy_dna(con, target, days=int(days))
+        for b in dna.get("playbook_bullets") or []:
+            st.markdown(f"- {b}")
+        if dna.get("top_pools"):
+            st.caption("Top Pools wallet ini:")
+            st.dataframe(dna["top_pools"], use_container_width=True, hide_index=True)
 
 
 main()
