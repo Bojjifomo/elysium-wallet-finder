@@ -426,7 +426,7 @@ def column_config(keys, days):
         if k not in keys:
             continue
         label = label.format(d=f"{days:g}")
-        if k in ("lp", "scan"):
+        if k == "scan":
             cfg[k] = col("LinkColumn", label, help=helptext, display_text="open ↗", width="small")
         else:
             width = "small" if k in ("rank", "star", "copiers", "open", "trades", "momentum", "usdg") else \
@@ -902,7 +902,7 @@ def twins():
     df = frame(res["rows"], stt.get("now", time.time()), stt.get("data_from"))
     df["match"] = [r["sim"] for r in res["rows"]]
     keys = ["match", "score", "wallet", "kind", "verdict", "net", "net_7d", "total", "roi", "win", "pf", "dd", "style",
-            "duration", "range", "size", "usdg", "mcap", "trades", "concur", "star", "lp"]
+            "duration", "range", "size", "usdg", "mcap", "trades", "concur", "star", "scan"]
     css = heat(df)
     css["match"] = ""
     sty = df[keys].style.apply(lambda _: css.loc[df.index, keys], axis=None)
