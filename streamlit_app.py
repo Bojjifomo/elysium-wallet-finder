@@ -426,7 +426,7 @@ def column_config(keys, days):
         if k not in keys:
             continue
         label = label.format(d=f"{days:g}")
-        if k in ("lp", "scan"):
+        if k == "scan":
             cfg[k] = col("LinkColumn", label, help=helptext, display_text="open ↗", width="small")
         else:
             width = "small" if k in ("rank", "star", "copiers", "open", "trades", "momentum", "usdg") else \
