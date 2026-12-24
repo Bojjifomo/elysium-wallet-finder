@@ -17,6 +17,7 @@ import time
 import chain as C
 import config
 import metrics as M
+import spikes
 from db import get_meta, set_meta
 from indexer import multicall
 
@@ -446,6 +447,7 @@ class Scorer:
                     continue
                 pi = C.decode_position_info(pos)
                 g0, g1 = C.decode_fee_growth(fg)
+                prices = self.fair_now(r["pool"], pinfo, prices)
                 a0, a1 = C.amounts_for_liquidity(pi["liq"], slot["sqrtp"], r["tl"], r["tu"])
                 a0 = a0 / 10 ** pinfo["d0"] + C.fees_owed(pi["liq"], g0, pi["fg0"]) / 10 ** pinfo["d0"]
                 a1 = a1 / 10 ** pinfo["d1"] + C.fees_owed(pi["liq"], g1, pi["fg1"]) / 10 ** pinfo["d1"]
@@ -486,6 +488,7 @@ class Scorer:
                                     pinfo["supply"])
                 if not prices:
                     continue
+                prices = self.fair_now(r["pool"], pinfo, prices)
                 a0, a1 = C.amounts_for_liquidity(info["liq"], slot["sqrtp"], r["tl"], r["tu"])
                 a0 = a0 / 10 ** pinfo["d0"] + info["owed0"] / 10 ** pinfo["d0"]
                 a1 = a1 / 10 ** pinfo["d1"] + info["owed1"] / 10 ** pinfo["d1"]
@@ -719,9 +722,10 @@ class Scorer:
             self.log(f"    priced {end:,}/{len(todo):,} positions ({n} archive reads)")
         spent["prices"] = self.rpc.calls - c
 
+        calmed = self.fix_spikes(done)
         # open positions: the ones just priced always (they need a value to count);
         # every OPEN_EVERY_S, all open positions of wallets on the board (values move)
-        fresh = [r[0] for rows in newest.values() for r in rows if not r[1] and r[0] in done]
+        fresh = [r[0] for rows in newest.values() for r in rows if not r[1] and (r[0] in done or r[0] in calmed)]
         refresh = []
         if self._due("open_values_at", OPEN_EVERY_S, now) and (left() is None or left() > 0):
             refresh = [r[0] for r in self._owner_chunks(self.on_board(), """SELECT pos_key FROM positions
@@ -731,7 +735,7 @@ class Scorer:
         head = get_meta(con, "fwd_block")
         open_vals = self.value_open(list(dict.fromkeys(fresh + refresh)), head if head else "latest")
         spent["open values"] = self.rpc.calls - c
-        self.aggregate(done | set(fresh) | set(refresh), open_vals)
+        self.aggregate(done | calmed | set(fresh) | set(refresh), open_vals)
         con.commit()
 
         slow = self._due("slow_refresh_at", SLOW_EVERY_S, now) and (left() is None or left() > 0)
@@ -860,6 +864,59 @@ class Scorer:
         if bad or n:
             self.log(f"  left out {len(bad):,} LP events at an impossible token price (drained pool) and "
                      f"{n:,} positions paying back over {MAX_RETURN}x")
+
+    def _token_prices(self, where="", args=()):
+        """Priced events as [(token, ts, pool, block, usd price, column, log_index, pos_key)], money tokens left out."""
+        money = config.STABLES | config.ETH_LIKE
+        out = []
+        for e in self.con.execute(f"""SELECT e.block, e.log_index, e.pos_key, e.ts, e.pool, e.u0, e.u1, p.c0, p.c1
+                                      FROM events e JOIN pools p ON p.id = e.pool
+                                      WHERE e.v_state = 1 {where}""", args):
+            for col, u, tok in (("u0", e[5], e[7]), ("u1", e[6], e[8])):
+                if u and tok not in money:
+                    out.append((tok, e[3], e[4], e[0], u, col, e[1], e[2]))
+        return out
+
+    def fix_spikes(self, done):
+        """Bring down prices read from an empty pool (spikes.py) in the tokens just
+        priced; the first time, in the whole database. -> positions to add up again.
+        Reads only our own database."""
+        self.recent = None
+        if get_meta(self.con, "spike_check"):
+            ids, pools = pos_keys(done), set()
+            for i in range(0, len(ids), 500):
+                part = ids[i:i + 500]
+                pools |= {r[0] for r in self.con.execute(
+                    f"SELECT DISTINCT pool FROM events WHERE pos_key IN ({','.join('?' * len(part))})", part)}
+            infos = [self.pools[p] for p in pools if p in self.pools]
+            toks = {t for p in infos for t in (p["c0"], p["c1"])} - config.STABLES - config.ETH_LIKE
+            pools = [k for k, p in self.pools.items() if p["c0"] in toks or p["c1"] in toks]
+            rows = []
+            for i in range(0, len(pools), 500):
+                part = pools[i:i + 500]
+                rows += self._token_prices(f"AND e.pool IN ({','.join('?' * len(part))})", part)
+        else:
+            rows = self._token_prices()
+        found = spikes.PriceCheck(r[:5] for r in rows).spikes()
+        fixed = set()
+        for tok, _, pool, block, u, col, li, key in rows:
+            fair = found.get((tok, pool, block))
+            if fair is not None and fair < u:
+                self.con.execute(f"UPDATE events SET {col}=? WHERE block=? AND log_index=?", (fair, block, li))
+                fixed.add(key)
+        set_meta(self.con, "spike_check", 1)
+        if fixed:
+            self.log(f"  {len(fixed):,} positions had a token price from an empty pool: brought down to what the "
+                     "token cost around then")
+        return fixed
+
+    def fair_now(self, pool, pinfo, prices):
+        """The same check for a current price, against the last hours' events."""
+        now = time.time()
+        if getattr(self, "recent", None) is None:
+            self.recent = spikes.PriceCheck(r[:5] for r in self._token_prices(
+                "AND e.ts >= ?", (now - spikes.WINDOW_S,)))
+        return [self.recent.fair(pinfo[c], now, pool, u) for c, u in zip(("c0", "c1"), prices)]
 
     def prescreen(self, wallets, now, w0):
         """{wallet: {kind, hold, per_day, bot}} from open/close times only."""

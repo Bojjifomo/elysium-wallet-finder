@@ -610,6 +610,28 @@ class IndexerTest(unittest.TestCase):
         indexer.refresh_wallets(self.con)
         self.assertEqual(self.con.execute("SELECT n_closed FROM wallets WHERE addr=?", (b,)).fetchone()[0], 1)
 
+    def test_v3_closed_when_emptied_without_a_burn(self):
+        w, npm = "0x" + "aa" * 20, next(iter(config.V3_NPM))
+        self.con.execute("INSERT INTO transfers(block, log_index, ts, token_id, from_addr, to_addr, venue) "
+                         "VALUES(100, 0, 100, 5, ?, ?, ?)", (ZERO, w, npm))
+
+        def ev(block, li, kind, delta):
+            self.con.execute("INSERT INTO events(block, log_index, tx, ts, token_id, delta, venue, kind) "
+                             "VALUES(?,?,'0x',?,5,?,?,?)", (block, li, block, str(delta), npm, kind))
+
+        def closed():
+            indexer.rebuild_positions(self.con, {f"{npm}:5"})
+            return self.con.execute("SELECT close_block FROM positions").fetchone()[0]
+        ev(100, 1, "inc", 1000)
+        ev(150, 0, "dec", -400)
+        ev(150, 1, "col", 0)
+        self.assertIsNone(closed())  # part of it is still in
+        ev(200, 0, "dec", -600)
+        ev(200, 1, "col", 0)  # the last event moves no liquidity
+        self.assertEqual(closed(), 200)
+        ev(300, 0, "inc", 50)  # the same NFT used again
+        self.assertIsNone(closed())
+
 
 def _agg_calls(data):
     """Multicall3.aggregate3 calldata -> [(target, calldata)] (the test reads what the scorer asks)."""
@@ -1386,7 +1408,7 @@ class AppTest(unittest.TestCase):
                                          default_timeout=60).run()
                 self.assertFalse(at.exception, at.exception)
                 self.assertEqual([t.label for t in at.tabs],
-                                 ["Multiday", "Degen", "Last 24h", "Pools", "Twin finder", "Watchlist", "Early",
+                                 ["Multiday", "Degen", "Last 24h", "Pools", "🧬 Strategy DNA", "Twin finder", "Watchlist", "Early",
                                   "Settings"])
                 self.assertTrue(any("WALLET FINDER" in m.value for m in at.markdown))
             finally:

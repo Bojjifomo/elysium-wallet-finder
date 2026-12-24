@@ -271,8 +271,12 @@ def rebuild_positions(con, token_ids):
             close_block = close_ts = None
             if burn is not None:
                 close_block, close_ts = burn[1], burn[2]
-            elif minted and liq == 0 and int(e[-1][6] or 0) < 0:
-                close_block, close_ts = e[-1][1], e[-1][2]
+            elif minted and liq == 0:
+                # the last withdrawal took everything out. A v3 position ends on a Collect,
+                # which moves no liquidity, and its empty NFT is often never burned.
+                last_out = next((x for x in reversed(e) if int(x[6] or 0) < 0), None)
+                if last_out:
+                    close_block, close_ts = last_out[1], last_out[2]
             pool, tl, tu = e[0][3], e[0][4], e[0][5]
             rows.append((tid, owner, pool, tl, tu, open_block, open_ts, close_block, close_ts,
                          minted, str(liq) if minted else None, len(e), e[-1][2], venue, key))
@@ -491,6 +495,9 @@ def sync(con, rpc, cfg, log=print, max_segments=None, stop=lambda: False, call_r
         back = s
         set_meta(con, "back_block", back)
         con.commit()
+    # empty positions saved as open before the rule above existed
+    rebuild_positions(con, [r[0] for r in con.execute(
+        "SELECT pos_key FROM positions WHERE minted=1 AND close_block IS NULL AND liq='0'")])
     calls = call_rpc or rpc
     resolve_v3(con, calls, log)
     mark_launches(con, cfg.get("EARLY_MINUTES") or 30)
