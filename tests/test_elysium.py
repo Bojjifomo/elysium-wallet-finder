@@ -1,7 +1,10 @@
 """Elysium-only behaviour: v3 amounts, launch pools, early LPs, two position managers."""
+import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -85,6 +88,33 @@ class LaunchTest(unittest.TestCase):
             self.assertEqual(flags["0x" + "cd" * 20], (0, 0))  # too late
             self.assertEqual(con.execute("SELECT creator_fee FROM pools").fetchone()[0], 1)
             con.close()
+
+
+class TwinTabTest(unittest.TestCase):
+    def test_twin_table_renders(self):
+        try:
+            from streamlit.testing.v1 import AppTest
+        except ImportError:
+            self.skipTest("streamlit not installed")
+        a, b = "0x" + "1" * 40, "0x" + "2" * 40
+        metrics = {"kind": "degen", "score": 60, "net": 1, "float": 0, "total": 1, "roi": 1, "win": 50, "duration": 600,
+                   "size": 100, "range": 20, "usdg": 100, "eth": 0, "per_day": 5, "open_now": 0, "trades": 4, "closed": 4,
+                   "closed_trades": 4, "open": 0, "copy": "✓", "verdict": "Strong", "style": "Single range · bid"}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.dict(os.environ, ELYWF_DB=str(Path(d) / "w.db"), ELYWF_NO_WORKER="1"), \
+                mock.patch.object(config, "DB_PATH", Path(d) / "w.db"):
+            con = db.connect()
+            con.executemany("INSERT INTO wallets(addr, data, score) VALUES(?,?,60)",
+                            [(w, json.dumps({"raw": metrics})) for w in (a, b)])
+            con.commit()
+            con.close()
+            at = AppTest.from_file(str(Path(config.__file__).with_name("streamlit_app.py")), default_timeout=60).run()
+            self.assertFalse(at.exception, at.exception)
+            next(t for t in at.text_input if t.label == "…or paste any address").set_value(a).run()
+            self.assertFalse(at.exception, at.exception)
+            tables = [t.value for t in at.dataframe if "match" in t.value.columns]
+            self.assertEqual(len(tables), 1)
+            self.assertEqual(list(tables[0]["scan"]), [f"{config.EXPLORER}/address/{b}"])
 
 
 if __name__ == "__main__":
