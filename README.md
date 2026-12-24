@@ -187,6 +187,13 @@ Yang ke-upload cuma alamat + angka. Label, notes, RPC nggak ikut.
 
 ## Batasan
 
+- Pool yang udah kosong bisa nunjukin harga ngawur, terus fee receh kebaca ribuan
+  dolar. Harga yang lebih dari 5x harga token itu persis sebelum **dan** sesudahnya (diutamain dari
+  pool lain) diturunin ke harga sekitarnya; kalau baru ada data di satu sisi, batasnya 20x. Token yang
+  beneran naik nggak kena, dan harga nggak pernah dinaikin. Kalau pembandingnya kurang dari 3, nggak
+  bisa dicek. Aturannya di `spikes.py`.
+- Posisi v3 kehitung closed begitu penarikan terakhir ngosongin isinya, walaupun NFT-nya nggak di-burn.
+  Yang udah kesimpen sebagai open di database lama dibenerin sendiri pas sync berikutnya.
 - **v2 nggak di-index.** ElysiumSwap v2 cuma beberapa pair, Uniswap v2
   puluhan, dan LP-nya token ERC-20 biasa bukan NFT. Aktivitas yang keliatan
   sekarang ada di v4 (dua PositionManager) plus sedikit v3. v2 ditinggal.
