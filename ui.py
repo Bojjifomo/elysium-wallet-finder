@@ -329,8 +329,8 @@ def filter_bar(board, days):
         st.session_state.setdefault(k(name), v)
     box = lambda name: f"{k(name)}_{_rev(board)}"  # noqa: E731
     names = list(CFG["builtin"]) + [p["name"] for p in CFG["load_presets"]()]
-    K(k("quick"), "", board)
-    K(k("preset"), names[0], board)
+    K(k("quick"), "", "board")
+    K(k("preset"), names[0], "board")
     on = active(board, d)
     st.text_input("Search", key=k("quick"), placeholder="Find an address or label", label_visibility="collapsed", width=240)
     with st.popover(f"Filters · {len(on)}" if on else "Filters", icon=":material/tune:"):
