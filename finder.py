@@ -396,7 +396,7 @@ def cmd_app(args, cfg):
         import streamlit
     except ImportError:
         sys.exit("Streamlit isn't installed. Run:  python3 -m pip install -U -r requirements.txt")
-    if tuple(int(x) for x in streamlit.__version__.split(".")[:2]) < (1, 40):
+    if tuple(int(x) for x in streamlit.__version__.split(".")[:2]) < (1, 56):
         sys.exit(f"Streamlit {streamlit.__version__} is too old. Run:  python3 -m pip install -U -r requirements.txt")
     port = _free_port(int(args.port or cfg["PORT"]))
     print(f"Elysium Wallet Finder: http://localhost:{port}  (keep this window open; Ctrl+C stops it)")

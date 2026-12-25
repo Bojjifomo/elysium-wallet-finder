@@ -108,7 +108,9 @@ class TwinTabTest(unittest.TestCase):
                             [(w, json.dumps({"raw": metrics})) for w in (a, b)])
             con.commit()
             con.close()
-            at = AppTest.from_file(str(Path(config.__file__).with_name("streamlit_app.py")), default_timeout=60).run()
+            at = AppTest.from_file(str(Path(config.__file__).with_name("streamlit_app.py")), default_timeout=60)
+            at.query_params["page"] = "twin-finder"
+            at.run()
             self.assertFalse(at.exception, at.exception)
             next(t for t in at.text_input if t.label == "…or paste any address").set_value(a).run()
             self.assertFalse(at.exception, at.exception)
