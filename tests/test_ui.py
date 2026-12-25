@@ -97,6 +97,25 @@ class UiTest(unittest.TestCase):
         at.button(key="off_b_f_p30").click().run()
         self.assertEqual(at.button_group(key="b_preset").value, "All wallets")
 
+    def test_preset_and_search_survive_another_page(self):
+        def app():
+            import streamlit as st
+            import ui
+            ui.setup(selects=[("f_win", "Min win", ["any", 60], str, "")], checks=[], builtin={"All wallets": {}, "Good": {"f_win": 60}},
+                     load_presets=lambda: [], save_presets=lambda items: None, overview=())
+            ui.keep("board")
+            if st.toggle("elsewhere", key="away"):
+                return
+            ui.filter_bar("b", 30)
+            ui.preset_row("b")
+        at = AppTest.from_function(app).run()
+        at.button_group(key="b_preset").set_value("Good").run()
+        at.text_input(key="b_quick").set_value("0xab").run()
+        at.toggle(key="away").set_value(True).run()
+        at.toggle(key="away").set_value(False).run()
+        self.assertEqual((at.button_group(key="b_preset").value, at.text_input(key="b_quick").value, at.session_state["b_f_win"]),
+                         ("Good", "0xab", 60))
+
     def test_only_running_finders_are_linked(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(ui.tempfile, "gettempdir", return_value=d):
             self.assertEqual(ui.siblings("Ink"), "")
