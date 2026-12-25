@@ -1,4 +1,4 @@
-"""RH Wallet Finder, Streamlit app.
+"""Elysium Wallet Finder, Streamlit app.
 
 Run it on the Mac that keeps the database (sync runs in the background of
 this process and the page refreshes itself):
@@ -25,15 +25,14 @@ sys.path.insert(0, str(HERE))
 import config  # noqa: E402
 import db  # noqa: E402
 import queries as Q  # noqa: E402
+import ui  # noqa: E402
 
 LOGO = HERE / "assets" / "logo.svg"
 st.set_page_config(page_title="Elysium Wallet Finder", page_icon=str(LOGO), layout="wide",
                    initial_sidebar_state="collapsed")
 
-# Works on Streamlit 1.37+ (st.dialog / st.fragment); newer keyword arguments are
-# only passed to versions that know them.
 ST_VER = tuple(int(x) for x in re.findall(r"\d+", st.__version__)[:2])
-if ST_VER < (1, 37):
+if ST_VER < (1, 56):
     st.error(f"Streamlit {st.__version__} is too old for this app. In Terminal run:\n\n"
              "`python3 -m pip install -U -r requirements.txt`\n\nthen start it again.")
     st.stop()
@@ -80,92 +79,12 @@ if any(p.exists() for p in (Path.home() / ".streamlit" / "secrets.toml", Path.cw
         pass
 
 LIVE_SECONDS = 15
+ACCENT = "#ffc533"  # also primaryColor in .streamlit/config.toml
 BLUE, RED = "57,135,229", "230,103,103"  # better / worse
 STEPS = (0.16, 0.30, 0.44)
 VERDICT_BG = {"Elite": f"rgba({BLUE},0.46)", "Strong": f"rgba({BLUE},0.24)", "Decent": "rgba(255,255,255,0.07)",
               "Weak": f"rgba({RED},0.24)", "Avoid": f"rgba({RED},0.46)"}
 FOLLOW = {"✓": "✓ yes", "✗": "✗ bot", "?": "? maybe"}
-
-
-# ---------------------------------------------------------------- look ----
-def css():
-    st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
-:root { --gold:#ffc533; --ink:#e8edf5; --ink2:#b4bfcd; --muted:#8592a6; --panel:#0f151f; --panel2:#131b27;
-        --line:#1e2938; --line2:#2b3a4f; --pos:#5aa2ff; --neg:#ff7b7b; --warn:#fab219; --ok:#0ca30c; }
-.stApp { background:
-  radial-gradient(1200px 500px at 15% -10%, rgba(47,107,255,.10), transparent 60%),
-  radial-gradient(900px 400px at 100% 0%, rgba(255,197,51,.05), transparent 60%),
-  repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 4px), #090d14; }
-[data-testid="stHeader"] { background: transparent; }
-.block-container { max-width: 1960px; padding-top: 1.2rem; padding-bottom: 3rem; }
-h1, h2, h3, h4 { font-family: "Chakra Petch", sans-serif !important; letter-spacing: .06em; }
-.bar { display:flex; align-items:center; gap:18px; padding: 4px 0 14px; border-bottom: 1px solid var(--line);
-       position: relative; margin-bottom: 18px; flex-wrap: wrap; }
-.bar::after { content:""; position:absolute; left:0; right:0; bottom:-1px; height:1px;
-       background: linear-gradient(90deg, var(--gold) 0, rgba(255,197,51,.25) 240px, transparent 520px); }
-.brand { display:flex; align-items:center; gap:12px; }
-.brand img { width:46px; height:46px; filter: drop-shadow(0 0 10px rgba(255,197,51,.18)); }
-.word { font: 700 22px/1 "Chakra Petch", sans-serif; letter-spacing: .14em; color: var(--ink); }
-.word b { color: var(--gold); }
-.tag { font: 500 11px "JetBrains Mono", monospace; color: var(--muted); letter-spacing: .06em; margin-top: 5px; text-transform: uppercase; }
-.rail { margin-left:auto; display:flex; border:1px solid var(--line2); background: var(--panel); flex-wrap: wrap; }
-.rail span.c { display:flex; align-items:center; gap:7px; padding:6px 12px; font: 12px "JetBrains Mono", monospace;
-       border-left:1px solid var(--line); white-space:nowrap; color: var(--ink); }
-.rail span.c:first-child { border-left:0; }
-.rail b { font: 600 10px "Chakra Petch", sans-serif; letter-spacing:.16em; color: var(--muted); }
-.led { width:7px; height:7px; display:inline-block; background:#3a4558; transform: rotate(45deg); }
-.led.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); } .led.warn { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
-.led.bad { background: var(--neg); } .led.busy { background: var(--pos); box-shadow: 0 0 6px var(--pos); animation: blink 1s infinite; }
-@keyframes blink { 50% { opacity:.25; } }
-.kpis { display:grid; grid-template-columns: repeat(4, 1fr); gap:14px; margin-bottom: 14px; }
-.kpi { position:relative; padding:14px 18px 12px 22px; background: linear-gradient(160deg, var(--panel2), var(--panel));
-       clip-path: polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px); box-shadow: inset 0 0 0 1px var(--line); }
-.kpi::before { content:""; position:absolute; left:0; top:14px; bottom:14px; width:3px; background: var(--gold); }
-.kpi::after { content:""; position:absolute; left:0; top:0; width:20px; height:20px; background: linear-gradient(135deg, var(--gold) 0 50%, transparent 50%); }
-.kpi .k { font: 600 12px "Chakra Petch", sans-serif; letter-spacing:.22em; text-transform:uppercase; color: var(--ink2); }
-.kpi .v { font: 600 34px/1.15 "Chakra Petch", sans-serif; letter-spacing:.04em; color: var(--ink); }
-.kpi .s { font-size: 12px; color: var(--muted); }
-.notice { padding:10px 16px; border-left:3px solid var(--warn); background: rgba(250,178,25,.08); margin: 4px 0 12px; color: var(--ink); }
-.mode { padding:10px 16px; background: rgba(255,197,51,.06); border:1px solid rgba(255,197,51,.25); border-left:3px solid var(--gold); margin: 0 0 10px; font-size: 13.5px; }
-.mode b { color: var(--gold); }
-button[role="tab"] { background: var(--panel) !important; padding: 8px 18px !important; margin-right: 4px;
-       clip-path: polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%); }
-button[role="tab"] p { font: 600 13px "Chakra Petch", sans-serif !important; letter-spacing: .1em; text-transform: uppercase; }
-button[role="tab"][aria-selected="true"] { background: #182232 !important; }
-.stButton button, .stDownloadButton button, [data-testid="stFormSubmitButton"] button, [data-testid="stPopover"] button {
-       font-family: "JetBrains Mono", monospace; font-size: 12.5px; }
-[data-testid="stExpander"] details { background: var(--panel); border: 1px solid var(--line); }
-.chips { display:flex; gap:6px; flex-wrap:wrap; margin: 6px 0 4px; }
-.chip { border:1px solid var(--line2); background: var(--panel); padding: 3px 10px; font: 500 12px "JetBrains Mono", monospace; color: var(--ink2); }
-.tagv { padding: 3px 10px; font: 600 11px "Chakra Petch", sans-serif; letter-spacing: .12em; text-transform: uppercase; color: var(--ink); }
-.dk { display:grid; grid-template-columns: repeat(4, 1fr); gap:1px; background: var(--line); border:1px solid var(--line); margin: 8px 0 4px; }
-.dk div { background: var(--panel); padding: 8px 11px; }
-.dk small { display:block; font: 600 10px "Chakra Petch", sans-serif; letter-spacing:.16em; text-transform:uppercase; color: var(--muted); }
-.dk span { font: 15px "JetBrains Mono", monospace; color: var(--ink); }
-.kick { font: 600 10.5px "Chakra Petch", sans-serif; letter-spacing:.26em; text-transform:uppercase; color: var(--gold); }
-.addr { font: 14px "JetBrains Mono", monospace; color: var(--ink); word-break: break-all; }
-.legend { display:flex; align-items:center; gap:8px; flex-wrap:wrap; font: 12px "JetBrains Mono", monospace; color: var(--ink2); margin: 4px 0 12px; }
-.legend .sw { width:24px; height:13px; display:inline-block; box-shadow: inset 0 0 0 1px var(--line2); }
-.guide h4 { font-size: 11px !important; letter-spacing:.22em; color: var(--gold); text-transform: uppercase; margin: 10px 0 4px; }
-.guide p { margin: 0 0 4px; font-size: 13px; color: var(--ink2); }
-.guide p b { font-family: "JetBrains Mono", monospace; color: var(--ink); margin-right: 6px; }
-.pills { display:flex; gap:6px; flex-wrap:wrap; margin: 2px 0 10px; }
-.pills span { border:1px solid var(--line2); background: var(--panel); padding: 3px 10px; font: 12px "JetBrains Mono", monospace; color: var(--muted); }
-.pills b { color: var(--ink); font-weight: 600; }
-.showing { margin: -2px 0 8px; font: 12px "JetBrains Mono", monospace; color: var(--muted); }
-.showing b { color: var(--gold); }
-[class*="st-key-fbar"] { background: linear-gradient(160deg, var(--panel2), var(--panel)); border: 1px solid var(--line);
-       border-left: 3px solid var(--gold); padding: 10px 14px 4px; margin-bottom: 10px; }
-[class*="st-key-fbar"] [data-testid="stVerticalBlock"] { gap: .35rem; }
-[class*="st-key-fbar"] [data-testid="stWidgetLabel"] p { font: 600 10px "Chakra Petch", sans-serif !important;
-       letter-spacing: .14em; text-transform: uppercase; color: var(--muted) !important; }
-[class*="st-key-fbar"] [data-baseweb="select"] > div, [class*="st-key-fbar"] input { min-height: 32px; font-size: 12.5px; }
-[class*="st-key-fbar"] [data-testid="stCheckbox"] label p { font: 12px "JetBrains Mono", monospace !important;
-       text-transform: none; letter-spacing: 0; color: var(--ink2) !important; }
-@media (max-width: 900px) { .kpis { grid-template-columns: 1fr 1fr; } .rail { margin-left: 0; } .dk { grid-template-columns: 1fr 1fr; } }
-</style>""", unsafe_allow_html=True)
 
 
 # --------------------------------------------------------------- format ---
@@ -194,7 +113,7 @@ def usd(v):
     v = num(v)
     if v is None:
         return "–"
-    return "$0" if abs(v) < 0.005 else ("-$" if v < 0 else "$") + compact(abs(v))
+    return "$0" if abs(v) < 0.005 else ("-$" if v < 0 else "$") + (f"{abs(v):,.0f}" if 1000 <= abs(v) < 9999.5 else compact(abs(v)))
 
 
 def pct(v, d=0):
@@ -231,7 +150,9 @@ def ago(ts, now):
         return "now"
     if s < 3600:
         return f"{s // 60:.0f}m ago"
-    return f"{s // 3600:.0f}h {(s % 3600) // 60:.0f}m ago"
+    if s < 86400:
+        return f"{s // 3600:.0f}h ago"
+    return f"{s / 86400:.0f}d ago"
 
 
 def range_fmt(v):
@@ -268,6 +189,7 @@ def background_worker():
     from worker import Worker
     w = Worker()
     w.start()
+    ui.heartbeat("Elysium")
     return w
 
 
@@ -422,6 +344,10 @@ def formatters():
 def column_config(keys, days):
     """Column titles + help; {d} in a title is the window in days."""
     cfg = {}
+    if "curve" in keys:
+        cfg["curve"] = st.column_config.LineChartColumn("PnL line", width="small", help="Realized PnL adding up over the window, from every "
+                                                        "position read so far. PnL can cover fewer days while a wallet is still being read.",
+                                                        **({"color": ui.POS} if _accepts(st.column_config.LineChartColumn, "color") else {}))
     for k, label, group, _, helptext in COLS:
         if k not in keys:
             continue
@@ -429,9 +355,9 @@ def column_config(keys, days):
         if k == "scan":
             cfg[k] = col("LinkColumn", label, help=helptext, display_text="open ↗", width="small")
         else:
-            width = "small" if k in ("rank", "star", "copiers", "open", "trades", "momentum", "usdg") else \
+            width = 44 if k == "rank" else "small" if k in ("star", "copiers", "open", "trades", "momentum", "usdg") else \
                 "medium" if k in ("slf", "wallet", "style", "sim") else None
-            cfg[k] = col("Column", label, help=f"{group} · {helptext}", pinned=k in ("rank", "score", "wallet"),
+            cfg[k] = col("Column", label, help=f"{group} · {helptext}", pinned=k in ("rank", "wallet"),
                          width=width)
     return cfg
 
@@ -442,9 +368,9 @@ def styled(df, css_full):
 
 
 # ------------------------------------------------------------- filters ----
-# Always-visible filter bar, one per board (session keys carry the board's key).
+# What the Filters box offers; ui.py draws it. Session keys carry the board's key.
 # Each select: (key, label, options, how an option reads, help); ANY = no limit.
-ANY = "any"
+ANY = ui.ANY
 
 
 def _money(v):
@@ -494,68 +420,26 @@ BUILTIN = {
 }
 
 
-def fk(board, name):
-    return f"{board}_{name}"
-
-
-def apply_preset(board):
-    name = st.session_state.get(fk(board, "preset"))
+def load_presets():
     con = conn()
-    saved = {p["name"]: p["filters"] for p in Q.presets(con)}
+    try:
+        return Q.presets(con)
+    finally:
+        con.close()
+
+
+def save_presets(items):
+    con = conn()
+    Q.save_presets(con, items)
     con.close()
-    values = BUILTIN.get(name, saved.get(name, {}))
-    for k, v in FILTER_DEFAULTS.items():
-        got = values.get(k, v)
-        options = next((o for key, _, o, *_ in SELECTS if key == k), None)
-        st.session_state[fk(board, k)] = got if options is None or got in options else v
 
 
-def clear_filters(board):
-    for k, v in FILTER_DEFAULTS.items():
-        st.session_state[fk(board, k)] = v
-    st.session_state[fk(board, "quick")] = ""
-    st.session_state[fk(board, "preset")] = "All wallets"
-
-
-def filter_controls(board, saved_names, days):
-    """The filter bar; returns the slot for the 'showing x of y' line."""
-    k = lambda name: fk(board, name)  # noqa: E731
-    for name, v in FILTER_DEFAULTS.items():
-        st.session_state.setdefault(k(name), v)
-    box = st.container(**({"key": f"fbar_{board}"} if _accepts(st.container, "key") else {}))
-    with box:
-        row1 = st.columns([2.4] + [1] * 7)
-        row1[0].text_input("Search", key=k("quick"), placeholder="Address or label…")
-        row2 = st.columns(8)
-        for (key, label, options, fmt, helptext), slot in zip(SELECTS, row1[1:] + row2[:7]):
-            slot.selectbox(label.format(d=f"{days:g}"), options, key=k(key), help=helptext or None,
-                           format_func=lambda v, fmt=fmt: v if v == ANY else fmt(v))
-        row2[7].selectbox("Preset", list(BUILTIN) + saved_names, key=k("preset"), on_change=apply_preset,
-                          args=(board,))
-        row3 = st.columns([1.25] * len(CHECKS) + [1.1, 1, 1])
-        for (key, label, helptext), slot in zip(CHECKS, row3):
-            slot.checkbox(label.format(d=f"{days:g}"), key=k(key))
-        with row3[len(CHECKS) + 1].popover("Save preset", **stretch(st.popover)):
-            name = st.text_input("Name", placeholder="preset name", key=k("preset_name"))
-            if st.button("Save", disabled=not name, key=k("save_preset")):
-                con = conn()
-                items = [p for p in Q.presets(con) if p["name"] != name]
-                items.append({"name": name, "filters": {f: st.session_state[k(f)] for f in FILTER_DEFAULTS}})
-                Q.save_presets(con, items)
-                con.close()
-                st.toast(f"Saved preset “{name}”")
-            if st.session_state.get(k("preset")) in saved_names and st.button("Delete this preset",
-                                                                                key=k("del_preset")):
-                con = conn()
-                Q.save_presets(con, [p for p in Q.presets(con) if p["name"] != st.session_state[k("preset")]])
-                con.close()
-        row3[len(CHECKS) + 2].button("Clear filters", key=k("clear"), on_click=clear_filters, args=(board,),
-                                     **stretch(st.button))
-    return st.empty()
+OVERVIEW = ('rank', 'wallet', 'score', 'verdict', 'net', 'curve', 'net_7d', 'float', 'win_pos', 'dd', 'duration', 'size', 'style', 'copy', 'open', 'last', 'star')
+ui.setup(selects=SELECTS, checks=CHECKS, builtin=BUILTIN, overview=OVERVIEW, load_presets=load_presets, save_presets=save_presets)
 
 
 def apply_filters(df, board):
-    s = {name: st.session_state.get(fk(board, name), v) for name, v in {**FILTER_DEFAULTS, "quick": ""}.items()}
+    s = {name: st.session_state.get(ui.fk(board, name), v) for name, v in {**FILTER_DEFAULTS, "quick": ""}.items()}
     s = {name: None if v == ANY else v for name, v in s.items()}
     m = pd.Series(True, index=df.index)
     if s["quick"]:
@@ -598,56 +482,30 @@ def apply_filters(df, board):
 # -------------------------------------------------------------- header ----
 def header(stt, w):
     logo = base64.b64encode(LOGO.read_bytes()).decode()
-    now = stt["now"]
+    now, state = stt["now"], w.state if w else "off"
     hist = (now - stt["data_from"]) / 86400 if stt["data_from"] else 0
-    hist_txt = (dur(hist * 86400) if hist < 1 else f"{hist:.{1 if hist < 3 else 0}f}d") + f"/{stt['backfill_days']:.0f}d" \
-        if stt["data_from"] else "–"
-    led_sync = "" if not stt["synced_at"] else "ok" if now - stt["synced_at"] < 1800 else "warn"
-    led_rank = "" if not stt["scored_at"] else "ok" if now - stt["scored_at"] < 3 * 3600 else "warn"
-    state = (w.state if w else "off")
-    led_w = "bad" if (w and w.error) else "busy" if state in ("syncing", "scoring") else "ok" if stt["has_rpc"] else "warn"
-    eth = f"${stt['eth_usd']:,.0f}" if stt["eth_usd"] else "–"
-    slf = stt["smart_lp"]
-    slf_cell = f'<span class="c"><b>SMART LP</b><a href="{slf["url"]}" target="_blank" style="color:#5aa2ff">open ↗</a></span>' \
-        if slf.get("url") else ""
-    st.markdown(f"""
-<div class="bar">
-  <div class="brand"><img src="data:image/svg+xml;base64,{logo}">
-    <div><div class="word"><b>ELY</b> WALLET FINDER</div><div class="tag">LP scanner // Elysium · Uniswap v4 + v3</div></div></div>
-  <div class="rail">
-    <span class="c"><i class="led {led_w}"></i><b>WORKER</b>{state}</span>
-    <span class="c"><i class="led {led_sync}"></i><b>SYNC</b>{ago(stt['synced_at'], now)}</span>
-    <span class="c"><i class="led {led_rank}"></i><b>RANK</b>{ago(stt['scored_at'], now)}</span>
-    <span class="c"><b>HISTORY</b>{hist_txt}</span>
-    <span class="c"><b>WINDOW</b>{stt['metric_days']:.0f}d</span>
-    <span class="c"><b>HYPE</b>{eth}</span>{slf_cell}
-  </div>
-</div>
-<div class="kpis">
-  <div class="kpi"><div class="k">Wallets</div><div class="v">{stt['discovered']:,}</div><div class="s">LP wallets in the database · {stt['scored']:,} ranked</div></div>
-  <div class="kpi"><div class="k">Multiday</div><div class="v">{stt['kinds'].get('multiday', 0):,}</div><div class="s">ranked, median hold ≥ {stt['multiday_hours']:g} h</div></div>
-  <div class="kpi"><div class="k">Degen</div><div class="v">{stt['kinds'].get('degen', 0):,}</div><div class="s">ranked, median hold &lt; {stt['multiday_hours']:g} h</div></div>
-  <div class="kpi"><div class="k">Positions</div><div class="v">{stt['positions']:,}</div><div class="s">v4 + v3 LP positions indexed</div></div>
-</div>""", unsafe_allow_html=True)
-    if not stt["has_rpc"]:
-        st.markdown('<div class="notice">No RPC yet. Open the <b>Settings</b> tab and paste an Elysium RPC URL. '
-                    'The public one is <b>https://rpc.elysium.kinetiq.xyz</b>.</div>', unsafe_allow_html=True)
-    elif w and w.error:
-        st.markdown(f'<div class="notice">Worker error: {w.error}</div>', unsafe_allow_html=True)
+    ranked = f"Ranked {ago(stt['scored_at'], now)}" if stt["scored_at"] else "Nothing ranked yet"
+    led, line = ("warn", "Not connected yet") if not stt["has_rpc"] else ("bad", "Sync problem") if w and w.error else \
+        ("busy", ("Ranking" if state == "scoring" else "Syncing") + (f" · {ranked.lower()}" if stt["scored_at"] else "")) \
+        if state in ("syncing", "scoring") else ("ok" if stt["scored_at"] and now - stt["scored_at"] < 3 * 3600 else "warn", ranked)
+    price = f"${stt['eth_usd']:,.0f}" if stt["eth_usd"] else "–"
+    rows = [("Worker", state), ("Last sync", ago(stt["synced_at"], now)), ("Last ranking", ago(stt["scored_at"], now)),
+            ("History loaded", f"{hist:.1f} of {stt['backfill_days']:.0f} days" if stt["backfill_days"] else f"{hist:.1f} days"),
+            ("Figures cover", f"{stt['metric_days']:g} days"), ("Wallets found", f"{stt['discovered']:,}"),
+            ("Priced / ranked", f"{stt['rated']:,} / {stt['scored']:,}"), ("V4 + v3 positions", f"{stt['positions']:,}"),
+            ("Waiting for a price", f"{stt['queue'] + (stt.get('history_queue') or 0):,}"),
+            ("RPC calls today", f"{stt.get('rpc_today', 0):,}" + (f" of {stt['rpc_cap']:,}" if stt.get("rpc_cap") else "")),
+            ("HYPE", price)]
+    ui.topbar(logo, "ELYSIUM", "Elysium", led, f"{line} · HYPE {price}", rows)
+    if w and w.error:
+        ui.notice(f"Sync stopped on an error: {ui.esc(w.error)}. It tries again by itself; the log is in Settings.")
     elif w and getattr(w, "notice", None):
-        st.markdown(f'<div class="notice">{w.notice}</div>', unsafe_allow_html=True)
+        ui.notice(ui.esc(w.notice))
     elif stt.get("hype_error") and not stt.get("eth_usd"):
-        st.markdown(f'<div class="notice">HYPE price unavailable, so HYPE-quoted positions can\'t be priced yet: '
-                    f'{stt["hype_error"]}. The public RPC is tried when your RPCs fail.</div>',
-                    unsafe_allow_html=True)
+        ui.notice(f"No HYPE price yet, so HYPE-paired positions can't be priced: {ui.esc(stt['hype_error'])}.")
     if stt["scored"] and stt["rank_version"] != stt["rank_current"]:
-        st.markdown('<div class="notice">These rankings were made by an older version of the app, so some figures '
-                    'are off and every wallet sits in one class. The worker re-ranks with the current rules right '
-                    'after it starts. If this note stays, the old worker is still running: close the Terminal window '
-                    'and open <b>Buka Wallet Finder.command</b> again.</div>', unsafe_allow_html=True)
-    elif not stt["scored"] and not stt["discovered"]:
-        st.markdown('<div class="notice">First sync running: scanning Uniswap V4 LP activity from the newest blocks '
-                    'backwards. Wallets appear after the first ranking pass.</div>', unsafe_allow_html=True)
+        ui.notice("These rankings come from an older version of the app. The worker re-ranks right after it starts; if this "
+                  "note stays, close the old Terminal window and open <b>Buka Wallet Finder.command</b> again.")
 
 
 @st.fragment(run_every=LIVE_SECONDS)
@@ -665,205 +523,295 @@ def live_header():
 
 
 # --------------------------------------------------------------- board ----
-def board(view, key, kind=None, top=None):
-    con = conn()
-    stt = Q.status(con)
-    rows, _ = Q.wallet_rows(con, view, kind)
-    saved_names = [p["name"] for p in Q.presets(con)]
+def get_status(con):
+    return Q.status(con)
+
+
+def get_rows(con, view, kind=None):
+    return Q.wallet_rows(con, view, kind)[0]
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def pnl_lines(addrs, days, real, _venue, scored_at):
+    """Realized PnL over the window as a small line per wallet."""
+    con, now, rows = conn(), int(time.time()), []
+    since = now - int(days * 86400)
+    for i in range(0, len(addrs), 500):
+        part = addrs[i:i + 500]
+        rows += con.execute(f"""SELECT owner, close_ts, pnl_usd - {'IFNULL(cost_usd, 0)' if real else '0'} FROM positions
+                                WHERE owner IN ({','.join('?' * len(part))}) AND close_ts >= ? AND minted=1 AND valued=1
+                                AND IFNULL(launch, 0)=0""", (*part, since)).fetchall()
     con.close()
-    days = 1 if view.startswith("d1") else stt["metric_days"]
-    if kind:
-        hist = (stt["now"] - stt["data_from"]) / 86400 if stt["data_from"] else 0
-        cut = stt["data_from"] and stt["data_from"] > stt["launch"] + 86400
-        st.caption(KIND_BLURB[kind].format(h=stt["multiday_hours"]) + f" Figures cover the last {days:g} days"
-                   + (f" ({hist:.1f} loaded so far)" if hist < days - 0.5 else "")
-                   + f"; ranked: {stt['settings']['MIN_CLOSED']}+ closed positions in them"
-                   + (f" and an LP action within {stt['active_days']:g} days." if stt["active_days"] else ".")
-                   + (f" PnL ALL / 3M / Avg per month see {hist:.0f} days back (since "
-                      f"{time.strftime('%d %b', time.gmtime(stt['data_from']))}), not to the chain's launch: "
-                      f"History to load in Settings." if cut else ""))
-    df = frame(rows, stt["now"], stt["data_from"])
-    what = f"{KIND_LABEL[kind].lower()} " if kind else ""
-    pills = [f"<b>{len(df):,}</b> ranked {what}", f"<b>{stt['rated']:,}</b> rated of <b>{stt['discovered']:,}</b> found",
-             f"<b>{stt['queue']:,}</b> positions in queue", f"ranked <b>{ago(stt['scored_at'], stt['now'])}</b>"]
-    if stt.get("history_queue"):
-        pills.insert(3, f"<b>{stt['history_queue']:,}</b> older ones for PnL ALL")
-    pills.append(f"<b>{stt.get('rpc_today', 0):,}</b>" + (f" / {stt['rpc_cap']:,}" if stt.get("rpc_cap") else "")
-                 + " RPC calls today")
-    st.markdown('<div class="pills">' + "".join(f"<span>{x}</span>" for x in pills) + "</div>", unsafe_allow_html=True)
-    count_slot = filter_controls(key, saved_names, days)
-    if df.empty:
-        st.info("No wallet closed a priced position in the last 24 h yet." if top else
-                f"No ranked {what}wallets yet. They appear after the first sync + ranking pass (see the Settings tab "
-                "log).")
-        return
-    css_full = heat(df)
-    shown = apply_filters(df, key)
-    if top:
-        shown = shown.head(top)
-    hidden = len(df) - len(shown)
-    count_slot.markdown(f"<div class='showing'>Showing <b>{len(shown):,}</b> of {len(df):,}"
-                        + (f" · {hidden:,} hidden by filters" if hidden else "") + "</div>", unsafe_allow_html=True)
-    shown = shown.head(1500)
-    keys = [c[0] for c in COLS if not (kind and c[0] == "kind") and not (days == 1 and c[0] in SHORT_WINDOW_ONLY)]
-    event = st.dataframe(styled(shown[keys], css_full), column_config=column_config(keys, days), hide_index=True,
-                         **stretch(st.dataframe),
-                         height=auto_height(len(shown), 620), on_select="rerun", selection_mode="single-row",
-                         key=f"grid_{key}")
-    sel = getattr(getattr(event, "selection", None), "rows", None) or []
-    picked = shown.iloc[sel[0]]["addr"] if sel else None
-    # the same dossier from a dropdown too: works on every Streamlit version and without a mouse
-    names = {a: f"#{int(r)} {short(a)}{'  ' + lab if lab else ''}"
-             for a, r, lab in zip(shown["addr"], shown["rank"], shown["label"].fillna(""))}
-    c1, c2 = st.columns([3, 1])
-    choice = c1.selectbox("Open wallet dossier", [""] + list(names), format_func=lambda a: names.get(a, "Open a wallet "
-                          "dossier… (or tick a row above)"), key=f"pick_{key}", label_visibility="collapsed")
-    addr = picked or choice or None
-    again = c2.button("Open dossier", key=f"open_{key}", disabled=not addr)
-    if addr and (again or st.session_state.get(f"shown_{key}") != addr):
-        st.session_state[f"shown_{key}"] = addr
-        dossier(addr)
-    elif not addr:
-        st.session_state.pop(f"shown_{key}", None)
-    st.caption("Tick a row (or pick one in the list) to open its wallet dossier. Hover a column title for what it means.")
+    return ui.curves(rows, addrs, since, now)
+
+
+def partial_note(stt, days):
+    """What the figures leave out while history is still loading."""
+    hist = (stt["now"] - stt["data_from"]) / 86400 if stt["data_from"] else 0
+    return f" · {hist:.1f} of {days:g} days loaded so far" if days > 1 and hist < days - 0.5 else ""
+
+
+def board_note(stt, kind, days):
+    hist = (stt["now"] - stt["data_from"]) / 86400 if stt["data_from"] else 0
+    cut = stt["data_from"] and stt["data_from"] > stt["launch"] + 86400
+    who = KIND_BLURB[kind].format(h=stt["multiday_hours"]) if kind else "Every class together, on positions closed in the last 24 hours."
+    return (who + f" Figures cover the last {days:g} day{'s' * (days != 1)}. Ranked: wallets with {stt['settings']['MIN_CLOSED']}+ "
+            "closed positions" + (f" and an LP action within {stt['active_days']:g} days." if stt["active_days"] else ".")
+            + (f" PnL ALL / 3M / Avg per month see {hist:.0f} days back (since {time.strftime('%d %b', time.gmtime(stt['data_from']))}), "
+               "not to the chain's launch: raise History to load in Settings for more." if cut else ""))
+
+
+def check_rpc(link):
+    """Try an RPC before it is saved. -> (usable, what to tell the user)"""
+    from rpc import RPC
+    if not link.startswith(("https://", "http://")):
+        return False, "An RPC link starts with https://"
+    r = RPC(link, workers=1, timeout=12)
+    r.patient = False
+    try:
+        cid = int(r.call("eth_chainId", []), 16)
+    except Exception as e:  # noqa: BLE001 - whatever went wrong, say it
+        return False, f"No answer from that RPC: {e}"
+    if cid != config.CHAIN_ID:
+        return False, f"That link is for another chain (id {cid}). Elysium is {config.CHAIN_ID}."
+    try:
+        head = int(r.call("eth_blockNumber", []), 16)
+        r.call("eth_getBalance", ["0x" + "0" * 40, hex(int(head * 0.95))])
+    except Exception:  # noqa: BLE001
+        return True, "Connected to Elysium, but it couldn't read an old block. Ranking needs an archive RPC, so wallets may stay unranked."
+    return True, "Connected to Elysium, old blocks included."
+
+
+def connect_form():
+    with st.form("connect", width=760):
+        url = st.text_input("Your Elysium RPC link", type="password", placeholder="https://rpc.elysium.kinetiq.xyz", help="The public one works: https://rpc.elysium.kinetiq.xyz")
+        if st.form_submit_button("Connect", type="primary") and url.strip():
+            link = config.rpc_link(url)
+            with st.spinner("Checking the RPC…"):
+                ok, text = check_rpc(link)
+            if not ok:
+                st.error(text)
+                return
+            config.save_env({"RPC_URL": link})
+            w = background_worker()
+            if w:
+                w.kick()
+            st.success(text + " The first sync is starting.")
+    st.caption("The public one works: https://rpc.elysium.kinetiq.xyz It is saved on this computer only, in .env.")
+
+
+def first_run(stt):
+    """The Wallets page until there is something to rank: what is done, what is running."""
+    want = stt["backfill_days"] or (stt["now"] - stt["launch"]) / 86400
+    hist = (stt["now"] - stt["data_from"]) / 86400 if stt["data_from"] else 0
+    st.markdown("### Setting up")
+    ui.steps([
+        ("done" if stt["has_rpc"] else "now", "Connect to Elysium",
+         f"Using {stt['rpc']}" if stt["has_rpc"] else "Paste an RPC link below. Everything else runs by itself.", None),
+        ("wait" if not stt["has_rpc"] else "done" if hist >= want - 0.5 else "now", "Read LP history",
+         f"{hist:.1f} of {want:.0f} days, newest first. {stt['discovered']:,} wallets and {stt['positions']:,} positions found so far.",
+         min(1, hist / max(want, 1)) if stt["has_rpc"] else None),
+        ("now" if stt["discovered"] and stt["has_rpc"] else "wait", "Price positions and rank wallets",
+         (f"{stt['queue']:,} positions waiting for a price. " if stt["queue"] else "")
+         + "The first wallets show up here while history is still loading.", None)])
+    if not stt["has_rpc"]:
+        connect_form()
+    w = background_worker()
+    if w and w.logs:
+        with st.expander("What it is doing now"):
+            st.code("\n".join(list(w.logs)[-15:]), language=None)
 
 
 @st.fragment
-def live_board(view, key, kind=None, top=None):
-    board(view, key, kind, top)
+def wallets_page():
+    ui.keep("board")
+    con = conn()
+    stt = get_status(con)
+    if not stt["scored"]:
+        con.close()
+        first_run(stt)
+        return
+    real, v = st.session_state.get("real", False), stt.get("venue", "")
+    counts = {**stt["kinds"], "day": None}
+    names = {**KIND_LABEL, "day": "Last 24h"}
+    with st.container(horizontal=True, vertical_alignment="center", key="tools"):
+        cls = ui.choice("Class", list(names), "cls", max(KIND_LABEL, key=lambda k: (k == "multiday" and bool(stt["kinds"].get(k)),
+                        stt["kinds"].get(k, 0))), group="board",
+                        fmt=lambda k: names[k] + (f"  {counts[k]:,}" if counts.get(k) is not None else ""))
+        kind = cls if cls in KIND_LABEL else None
+        key = f"{v}_{cls}" if v else cls
+        days = stt["metric_days"] if kind else 1
+        ui.filter_bar(key, days)
+        table = st.selectbox("Columns", list(ui.VIEWS), key=ui.K("table_view", "Overview", "board"), width=170,
+                             label_visibility="collapsed", help="Which columns the table shows")
+    ui.preset_row(key)
+    rows = get_rows(con, ("" if kind else "d1") + ("real" if real else "raw"), kind)
+    df = frame(rows, stt["now"], stt["data_from"])
+    if df.empty:
+        con.close()
+        st.info(f"No {KIND_LABEL[kind].lower()} wallet is ranked yet." if kind else
+                "No wallet closed a position in the last 24 h yet.")
+        return
+    shown = apply_filters(df, key)
+    bots = 0 if st.session_state.get(ui.fk(key, "f_bots")) else int((df["copy"] == "✗").sum())
+    if not kind:
+        shown = shown.head(100)
+    ui.chips(key, days, len(shown), len(df), f"{KIND_LABEL[kind].lower() + ' ' if kind else ''}wallets"
+             + ("" if kind else " with a close in the last 24 h") + (f" · {bots:,} too fast to follow left out" if bots else "")
+             + partial_note(stt, days))
+    if shown.empty:
+        con.close()
+        st.info("No wallet matches these filters. Take one off above, or pick “All wallets”.")
+        return
+    css_full, shown = heat(df), shown.head(1500).copy()
+    keys = [c[0] for c in COLS if not (kind and c[0] == "kind") and not (days == 1 and c[0] in SHORT_WINDOW_ONLY)]
+    keys = ui.view_keys(table, COLS, keys)
+    if table == "Overview":
+        css_full = ui.calm(css_full, df, COLS)
+        lines = pnl_lines(tuple(df["addr"]), days, real, v, stt["scored_at"])
+        shown["curve"] = [lines[a] for a in shown["addr"]]
+        css_full["curve"] = ""
+    con.close()
+    ui.wallet_table(styled(shown[keys], css_full), shown["addr"], f"grid_{key}_{table}", dossier,
+                    column_config=column_config(keys, days), height=auto_height(len(shown), 700))
+    st.caption("Click a row to open the wallet. Hover a column title for what it means.")
+    with st.expander("How this board works, and what every column means"):
+        st.markdown(board_note(stt, kind, days))
+        field_guide()
 
 
 # ------------------------------------------------------------- dossier ----
-@st.dialog("Wallet dossier", width="large")
+@st.dialog("Wallet", width="large", on_dismiss=ui.closed)
 def dossier(addr):
+    addr = ui.dossier_addr(addr)
     con = conn()
     d = Q.wallet_detail(con, addr)
     stt = Q.status(con)
     now = stt["now"]
     real = st.session_state.get("real", False)
     m = (d["metrics"] or {}).get("real" if real else "raw")
-    st.markdown(f'<div class="addr">{addr}</div>', unsafe_allow_html=True)
-    chips = []
     lab = d["label"] or {}
+    bits = [lab["label"]] if lab.get("label") else []
     if m:
-        chips.append(f'<span class="tagv" style="background:{VERDICT_BG.get(m["verdict"], "")}">{m["verdict"]}</span>')
-        if m.get("kind"):
-            fit = "reference" if m.get("kind_set") else f"{m.get('kind_fit', 0)}% of trades fit"
-            chips.append(f'<span class="chip" style="color:#ffc533">{KIND_LABEL[m["kind"]]} player · {fit}</span>')
-        if m.get("style"):
-            chips.append(f'<span class="chip">{m["style"]}</span>')
-        chips.append(f'<span class="chip">{FOLLOW.get(m.get("copy"), "–")}</span>')
-        if m.get("copiers"):
-            chips.append(f'<span class="chip" style="color:#fab219">⚠ {m["copiers"]} copier(s)</span>')
+        bits += [KIND_LABEL.get(m.get("kind"), "") + (" reference" if m.get("kind_set") else ""), m.get("style"),
+                 {"✓": "followable by hand", "?": "maybe followable", "✗": "bot pace"}.get(m.get("copy"))]
     else:
-        chips.append('<span class="chip">not ranked yet</span>')
-    st.markdown(f'<div class="chips">{"".join(chips)}</div>'
-                f'<div class="chips"><a class="chip" href="{d["explorer"]}" target="_blank">Elyscan ↗</a></div>',
-                unsafe_allow_html=True)
+        bits.append("Not ranked yet: it needs a few closed, priced positions")
 
-    refs = {"": "Not a reference", "multiday": "Multiday reference", "degen": "Degen reference"}
-    with st.form(f"label_{addr}", border=False):
-        a, b, r, c, e = st.columns([2, 2.6, 2, 1, 1])
-        label = a.text_input("Label", value=lab.get("label") or "", placeholder="e.g. Cactus")
-        notes = b.text_input("Notes", value=lab.get("notes") or "")
-        ref = r.selectbox("Reference", list(refs), format_func=refs.get, index=list(refs).index(lab.get("ref") or ""),
-                          help="A reference wallet stands for its class: every wallet of that class shows how close "
-                               "it plays to it (Like ref), and the reference keeps this class.")
-        star = c.checkbox("★ Watch", value=bool(lab.get("starred")))
-        if e.form_submit_button("Save"):
-            Q.set_label(con, addr, label.strip() or None, notes.strip() or None, star, ref=ref)
-            st.toast("Saved" + (" · its class applies from the next ranking pass" if ref != (lab.get("ref") or "")
-                                else ""))
-
-    if m:
-        recover = "–" if not m.get("recover") and not m.get("recover_open") else \
-            (">" if m.get("recover_open") else "") + dur(m["recover"])
-        trades = m.get("trades", m.get("pos"))
-        days = f"{stt['metric_days']:g}D"
-        mom = m.get("momentum")
-        since = f" (since {time.strftime('%d %b', time.gmtime(m['hist_from']))})" if m.get("hist_from") else ""
-        cells = [("Score", f1(m["score"])), ("Net worth", usd(m.get("worth"))), (f"PnL {days}", usd(m["net"])),
-                 (f"ROI {days}", pct(m.get("roi_nw"), 1)), (f"Capital ROI {days}", pct(m.get("roi_win"), 1)),
-                 ("ROI/mo", pct(m["roi"], 1)),
-                 ("PnL 7D", usd(m.get("net_7d"))), (f"7D/{days}", "–" if mom is None else f"{mom:.2f}"),
-                 ("PnL 24h", usd(m.get("net_1d"))), ("Open PnL", usd(m["float"])),
-                 (f"Total {days}", usd(m.get("total", m["net"] + m["float"]))),
-                 ("Avg / month", usd(m.get("avg_month"))), ("PnL 3M", usd(m.get("pnl_3m"))),
-                 ("PnL ALL" + since, usd(m.get("pnl_all"))), ("ROI ALL", pct(m.get("roi_all"), 1)),
-                 ("Win", pct(m.get("win_pos"))), ("Trade win", pct(m["win"])),
-                 ("Profit factor", pf_fmt(m.get("pf"))), ("Green days", pct(m["daily"])),
-                 ("Max DD", pct(m["dd"], 1)), ("Recovery", recover), (f"Fees {days}", usd(m["fees"])),
-                 ("Avg size", usd(m["size"])), ("Hold", dur(m["duration"])), ("Range", range_fmt(m["range"])),
-                 ("Trades", f"{trades} · {m.get('closed_trades', m['closed'])} closed"),
-                 ("Flat trades", pct(m.get("flat"))), ("Open", f"{m['open']} positions"),
-                 ("Deployed", usd(m["open_now"])), ("USDC %", pct(m.get("usdg"))),
-                 ("Early launches", m.get("early") or 0),
-                 ("Entry mcap", usd(m.get("mcap")))]
-        st.markdown('<div class="dk">' + "".join(f"<div><small>{k}</small><span>{v}</span></div>" for k, v in cells)
-                    + "</div>", unsafe_allow_html=True)
-        if m.get("priced_from"):
-            st.caption(f"PnL {days} covers only its last {(now - m['priced_from']) / 86400:.1f} days so far: its "
-                       "older positions in the window are still in the pricing queue.")
-        elif m.get("span_days") is not None and m["span_days"] < stt["metric_days"] - 0.5:
-            st.caption(f"Measured over its last {m['span_days']:.1f} days: it has been active that long.")
-        if m.get("hist_gap"):
-            st.caption(f"PnL ALL leaves out {m['hist_gap']:,} older positions not priced yet.")
-
+    def star():
+        c = conn()
+        Q.set_label(c, addr, starred=not lab.get("starred"))
+        c.close()
+    ui.dossier_head(addr, m, VERDICT_BG.get((m or {}).get("verdict"), ""), " · ".join(x for x in bits if x),
+                    [("Elyscan", d["explorer"])], bool(lab.get("starred")), star)
+    t_sum, t_pos, t_all, t_note = st.tabs(["Summary", "Positions", "All figures", "Label and notes"])
     pos = pd.DataFrame(d["positions"])
-    if not pos.empty:
-        pos["pnl"] = pos["pnl_usd"] - (pos["cost_usd"].fillna(0) if real else 0)
-        closed = pos[pos["close_ts"].notna() & (pos["minted"] == 1) & (pos["valued"] == 1) & (pos["launch"] == 0)
-                     & pos["pnl"].notna()].sort_values("close_ts")
-        st.markdown(f"#### Realized PnL over time{' · real' if real else ''}")
-        if len(closed) >= 2:
-            closed = closed.assign(total=closed["pnl"].cumsum(), when=pd.to_datetime(closed["close_ts"], unit="s"))
-            base = alt.Chart(closed)
-            line = base.mark_line(interpolate="step-after", strokeWidth=2, color="#3987e5").encode(
-                x=alt.X("when:T", title=None), y=alt.Y("total:Q", title="USD"),
-                tooltip=[alt.Tooltip("when:T", title="closed"), alt.Tooltip("pair:N", title="pool"),
-                         alt.Tooltip("pnl:Q", title="this close", format="$,.2f"),
-                         alt.Tooltip("total:Q", title="total", format="$,.2f")])
-            dots = base.mark_circle(size=60, color="#3987e5").encode(x="when:T", y="total:Q",
-                                                                    tooltip=line.encoding.tooltip)
-            zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#2b3a4f", strokeDash=[3, 3]).encode(y="y:Q")
-            st.altair_chart((zero + line + dots).properties(height=200).configure_view(strokeWidth=0)
-                            .configure_axis(gridColor="#1e2938", labelColor="#8592a6", domainColor="#2b3a4f"),
-                            **stretch(st.altair_chart))
+    with t_sum:
+        if m:
+            recover = "–" if not m.get("recover") and not m.get("recover_open") else \
+                (">" if m.get("recover_open") else "") + dur(m["recover"])
+            trades = m.get("trades", m.get("pos"))
+            days = f"{stt['metric_days']:g}D"
+            mom = m.get("momentum")
+            since = f" (since {time.strftime('%d %b', time.gmtime(m['hist_from']))})" if m.get("hist_from") else ""
+            cells = [("Score", f1(m["score"])), ("Net worth", usd(m.get("worth"))), (f"PnL {days}", usd(m["net"])),
+                     (f"ROI {days}", pct(m.get("roi_nw"), 1)), (f"Capital ROI {days}", pct(m.get("roi_win"), 1)),
+                     ("ROI/mo", pct(m["roi"], 1)),
+                     ("PnL 7D", usd(m.get("net_7d"))), (f"7D/{days}", "–" if mom is None else f"{mom:.2f}"),
+                     ("PnL 24h", usd(m.get("net_1d"))), ("Open PnL", usd(m["float"])),
+                     (f"Total {days}", usd(m.get("total", m["net"] + m["float"]))),
+                     ("Avg / month", usd(m.get("avg_month"))), ("PnL 3M", usd(m.get("pnl_3m"))),
+                     ("PnL ALL" + since, usd(m.get("pnl_all"))), ("ROI ALL", pct(m.get("roi_all"), 1)),
+                     ("Win", pct(m.get("win_pos"))), ("Trade win", pct(m["win"])),
+                     ("Profit factor", pf_fmt(m.get("pf"))), ("Green days", pct(m["daily"])),
+                     ("Max DD", pct(m["dd"], 1)), ("Recovery", recover), (f"Fees {days}", usd(m["fees"])),
+                     ("Avg size", usd(m["size"])), ("Hold", dur(m["duration"])), ("Range", range_fmt(m["range"])),
+                     ("Trades", f"{trades} · {m.get('closed_trades', m['closed'])} closed"),
+                     ("Flat trades", pct(m.get("flat"))), ("Open", f"{m['open']}"),
+                     ("Deployed", usd(m["open_now"])), ("USDC %", pct(m.get("usdg"))),
+                     ("Early launches", m.get("early") or 0),
+                     ("Entry mcap", usd(m.get("mcap")))]
+            ui.show_reading(*ui.read_wallet(m, stt["metric_days"], dur))
+            ui.key_figures(cells, days)
+            if m.get("priced_from"):
+                st.caption(f"PnL {days} covers only its last {(now - m['priced_from']) / 86400:.1f} days so far: its "
+                           "older positions in the window are still in the pricing queue.")
+            elif m.get("span_days") is not None and m["span_days"] < stt["metric_days"] - 0.5:
+                st.caption(f"Measured over its last {m['span_days']:.1f} days: it has been active that long.")
+            if m.get("hist_gap"):
+                st.caption(f"PnL ALL leaves out {m['hist_gap']:,} older positions not priced yet.")
+        if not pos.empty:
+            pos["pnl"] = pos["pnl_usd"] - (pos["cost_usd"].fillna(0) if real else 0)
+            closed = pos[pos["close_ts"].notna() & (pos["minted"] == 1) & (pos["valued"] == 1) & (pos["launch"] == 0)
+                         & pos["pnl"].notna()].sort_values("close_ts")
+            st.markdown(f"#### Realized PnL over time{' · real' if real else ''}")
+            if len(closed) >= 2:
+                closed = closed.assign(total=closed["pnl"].cumsum(), when=pd.to_datetime(closed["close_ts"], unit="s"))
+                base = alt.Chart(closed)
+                line = base.mark_line(interpolate="step-after", strokeWidth=2, color="#3987e5").encode(
+                    x=alt.X("when:T", title=None), y=alt.Y("total:Q", title="USD"),
+                    tooltip=[alt.Tooltip("when:T", title="closed"), alt.Tooltip("pair:N", title="pool"),
+                             alt.Tooltip("pnl:Q", title="this close", format="$,.2f"),
+                             alt.Tooltip("total:Q", title="total", format="$,.2f")])
+                dots = base.mark_circle(size=60, color="#3987e5").encode(x="when:T", y="total:Q",
+                                                                        tooltip=line.encoding.tooltip)
+                zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#2b3a4f", strokeDash=[3, 3]).encode(y="y:Q")
+                st.altair_chart((zero + line + dots).properties(height=200).configure_view(strokeWidth=0)
+                                .configure_axis(gridColor="#1e2938", labelColor="#8592a6", domainColor="#2b3a4f"),
+                                **stretch(st.altair_chart))
+            else:
+                st.caption("Needs at least two closed, priced positions.")
+    with t_pos:
+        if pos.empty:
+            st.caption("No positions here yet.")
+        if not pos.empty:
+            if len(pos) >= 300:
+                st.caption("The newest 300.")
+
+            def status_of(r):
+                if not r["minted"]:
+                    return "opened before history"
+                if r["valued"] == 2:
+                    return "not priceable"
+                if r["launch"]:
+                    return "token launch · not scored"
+                return ("single-sided" if r["single"] else "two-sided") if r["valued"] == 1 else "not priced yet"
+            legs = pos.groupby(["pool", "open_block"])["token_id"].transform("size")
+            view = pd.DataFrame({
+                "Pair": pos["pair"], "Opened": (now - pos["open_ts"]).map(lambda s: dur(s) + " ago"),
+                "Trade": legs.map(lambda n: f"ladder ×{n}" if n > 1 else "single"),
+                "Hold": pos.apply(lambda r: dur((r["close_ts"] if pd.notna(r["close_ts"]) else now) - r["open_ts"])
+                                  + ("" if pd.notna(r["close_ts"]) else " · open"), axis=1),
+                "Range": pos["range"].map(range_fmt), "In": pos["dep_usd"],
+                "Out": pos.apply(lambda r: (r["wd_usd"] or 0) + (r["now_usd"] or 0) if r["valued"] == 1 else None, axis=1),
+                "Fees": pos["fee_usd"], "PnL": pos["pnl"], "Status": pos.apply(status_of, axis=1),
+                "NFT": pos["token_id"].map(lambda t: f"{config.EXPLORER}/token/{config.POSITION_MANAGER}/instance/{t}"),
+            })
+            pnl_css = view["PnL"].map(lambda v: "" if pd.isna(v) else f"color: {'#5aa2ff' if v >= 0 else '#ff7b7b'}")
+            sty = view.style.apply(lambda _: pd.DataFrame({"PnL": pnl_css}, index=view.index).reindex(columns=view.columns,
+                                                                                                    fill_value=""), axis=None)
+            st.dataframe(sty.format({"In": usd, "Out": usd, "Fees": usd, "PnL": lambda v: ("+" if v > 0 else "") + usd(v)},
+                                    na_rep="–"),
+                         hide_index=True, **stretch(st.dataframe), height=320,
+                         column_config={"NFT": st.column_config.LinkColumn("NFT", display_text=r"instance/(\d+)$")})
+    with t_all:
+        if m:
+            ui.all_figures(cells)
         else:
-            st.caption("Needs at least two closed, priced positions.")
-
-    st.caption("LP Agent doesn't index Elysium, so there is no side-by-side check. "
-               "Launch pools (ElysiumPad) are flagged: their 1% fee pays the locker, not outside LPs.")
-
-    if not pos.empty:
-        st.markdown(f"#### Positions ({len(pos)}{'+, newest' if len(pos) >= 300 else ''})")
-
-        def status_of(r):
-            if not r["minted"]:
-                return "opened before history"
-            if r["valued"] == 2:
-                return "not priceable"
-            if r["launch"]:
-                return "token launch · not scored"
-            return ("single-sided" if r["single"] else "two-sided") if r["valued"] == 1 else "not priced yet"
-        legs = pos.groupby(["pool", "open_block"])["token_id"].transform("size")
-        view = pd.DataFrame({
-            "Pair": pos["pair"], "Opened": (now - pos["open_ts"]).map(lambda s: dur(s) + " ago"),
-            "Trade": legs.map(lambda n: f"ladder ×{n}" if n > 1 else "single"),
-            "Hold": pos.apply(lambda r: dur((r["close_ts"] if pd.notna(r["close_ts"]) else now) - r["open_ts"])
-                              + ("" if pd.notna(r["close_ts"]) else " · open"), axis=1),
-            "Range": pos["range"].map(range_fmt), "In": pos["dep_usd"],
-            "Out": pos.apply(lambda r: (r["wd_usd"] or 0) + (r["now_usd"] or 0) if r["valued"] == 1 else None, axis=1),
-            "Fees": pos["fee_usd"], "PnL": pos["pnl"], "Status": pos.apply(status_of, axis=1),
-            "NFT": pos["token_id"].map(lambda t: f"{config.EXPLORER}/token/{config.POSITION_MANAGER}/instance/{t}"),
-        })
-        pnl_css = view["PnL"].map(lambda v: "" if pd.isna(v) else f"color: {'#5aa2ff' if v >= 0 else '#ff7b7b'}")
-        sty = view.style.apply(lambda _: pd.DataFrame({"PnL": pnl_css}, index=view.index).reindex(columns=view.columns,
-                                                                                                fill_value=""), axis=None)
-        st.dataframe(sty.format({"In": usd, "Out": usd, "Fees": usd, "PnL": lambda v: ("+" if v > 0 else "") + usd(v)},
-                                na_rep="–"),
-                     hide_index=True, **stretch(st.dataframe), height=320,
-                     column_config={"NFT": st.column_config.LinkColumn("NFT", display_text=r"instance/(\d+)$")})
+            st.caption("Figures appear once it is ranked.")
+    with t_note:
+        refs = {"": "Not a reference", "multiday": "Multiday reference", "degen": "Degen reference"}
+        with st.form(f"label_{addr}", border=False):
+            a, r = st.columns(2)
+            label = a.text_input("Label", value=lab.get("label") or "", placeholder="e.g. Cactus")
+            notes = st.text_area("Notes", value=lab.get("notes") or "", height=100)
+            ref = r.selectbox("Reference", list(refs), format_func=refs.get, index=list(refs).index(lab.get("ref") or ""),
+                              help="A reference wallet stands for its class: every wallet of that class shows how close "
+                                   "it plays to it (Like ref), and the reference keeps this class.")
+            if st.form_submit_button("Save", type="primary"):
+                Q.set_label(con, addr, label.strip() or None, notes.strip() or None, ref=ref, starred=lab.get("starred"))
+                st.toast("Saved" + (" · its class applies from the next ranking pass" if ref != (lab.get("ref") or "")
+                                    else ""))
     con.close()
 
 
@@ -876,14 +824,14 @@ def twins():
         st.info("No ranked wallets yet.")
         con.close()
         return
-    st.caption("Matches how a wallet LPs: hold time, range width, ladder size, bid / ask side, ETH vs USDG, token "
-               "size at entry, trade size, pace, overlap, pool fee, win rate. Scores are within each class.")
+    st.caption("Matches how a wallet LPs: hold time, range width, ladder size, bid / ask side, HYPE vs USDC, token "
+               "size at entry, trade size, pace, overlap, pool fee, win rate. Scores are within each class. Click a row to open the wallet.")
     options = {r["addr"]: f"#{r['rank']} {short(r['addr'])}{' · ' + r['label'] if r.get('label') else ''} · "
                           f"{r.get('style') or ''} · score {r['score']:.1f}" for r in rows}
     c1, c2 = st.columns([2, 3])
     pick = c1.selectbox("Ranked wallet", list(options), format_func=options.get, index=None,
                         placeholder="Pick a ranked wallet…")
-    typed = c2.text_input("…or paste any address", placeholder="0x…")
+    typed = c2.text_input("…or paste any address", key=ui.K("twin_addr", ""), placeholder="0x…")
     addr = (typed.strip() or pick or "").lower()
     if not addr:
         con.close()
@@ -910,22 +858,23 @@ def twins():
     fm["match"] = lambda v: f"{v:.0f}%"
     cc = column_config(keys, (st.session_state.get("status") or {}).get("metric_days", 30))
     cc["match"] = col("Column", "Match", help="How close its LP style is to the target.", pinned=True)
-    st.dataframe(sty.format({k: v for k, v in fm.items() if k in keys}, na_rep="–"), column_config=cc,
-                 hide_index=True, height=auto_height(len(df), 560), **stretch(st.dataframe))
+    ui.wallet_table(sty.format({k: v for k, v in fm.items() if k in keys}, na_rep="–"), df["addr"], "twin_grid", dossier,
+                    column_config=cc, height=auto_height(len(df), 560))
 
 
 # ------------------------------------------------------------ pools tab ---
 def pools_tab():
     import pools as PL
-    st.caption("Which pool pays LPs the most fee per \\$ right now. Pools, volume, TVL and market cap from "
-               "GeckoTerminal (every DEX on Robinhood Chain); fee tier read on chain, so 0% wash pools drop out. "
-               "**\\$/1k** = fee earned per \\$1,000 of liquidity in that window; **pace** = last hour's volume vs its "
-               "24h hourly average; **blend** = APR 1h and 24h together. TVL counts every LP, in range or not.")
-    c = st.columns([1.2, 1.2, 1.2, 1, 1.2, 0.9])
+    with st.expander("How to read this table"):
+        st.markdown("Which pool pays LPs the most fee per \\$ right now. Pools, volume, TVL and market cap from "
+                   "GeckoTerminal (every DEX on Elysium); fee tier read on chain, so 0% wash pools drop out. "
+                   "**\\$/1k** = fee earned per \\$1,000 of liquidity in that window; **pace** = last hour's volume vs its "
+                   "24h hourly average; **blend** = APR 1h and 24h together. TVL counts every LP, in range or not.")
+    c = st.columns([1.2, 1.2, 1.2, 1, 1.2, 0.9], vertical_alignment="bottom")
     min_mcap = c[0].number_input("Min mcap $", 0, value=PL.DEFAULTS["min_mcap"], step=100_000, key="pl_mcap")
     min_tvl = c[1].number_input("Min TVL $", 0, value=PL.DEFAULTS["min_tvl"], step=1_000, key="pl_tvl")
     min_v1 = c[2].number_input("Min vol 1h $", 0, value=0, step=1_000, key="pl_v1")
-    quote = c[3].selectbox("Pair with", ["any", "USDG", "WETH"], key="pl_quote")
+    quote = c[3].selectbox("Pair with", ["any", "HYPE", "WHYPE", "USDC"], key="pl_quote")
     sort = c[4].selectbox("Sort by", list(PL.SORTS), key="pl_sort",
                           format_func={"blend": "blend (1h + 24h)", "1h": "APR 1h", "24h": "APR 24h",
                                        "pace": "pace", "tvl": "TVL", "vol1h": "volume 1h",
@@ -1058,7 +1007,9 @@ def watchlist():
                             (x["Label"] for x in data if x["Wallet"] == a), ""), label_visibility="collapsed")
     if pick and st.session_state.get("shown_watch") != pick:
         st.session_state["shown_watch"] = pick
-        dossier(pick)
+        ui.open_dossier(pick, [d["Wallet"] for d in data], dossier)
+    elif not pick:
+        st.session_state.pop("shown_watch", None)
 
 
 # ------------------------------------------------------ vs RH Discovery ---
@@ -1121,53 +1072,54 @@ def settings():
     cfg = config.load_env()
     src = f" (from {cfg['RPC_SOURCE']})" if cfg["RPC_SOURCE"] not in ("", "settings") else ""
     with st.form("settings"):
-        st.caption("Saved to .env in this folder on this computer only (git-ignored). Leave a field empty to keep it.")
-        rpc = st.text_input(f"RPC 1 · sync goes here first · now: {config.mask(cfg['RPC_URL']) or 'not set'}"
+        t_conn, t_rank, t_sync, t_web = st.tabs(["Connection", "Ranking", "Sync and quota", "Web showcase"])
+        t_conn.caption("Saved to .env in this folder on this computer only (git-ignored). Leave a field empty to keep it.")
+        rpc = t_conn.text_input(f"RPC 1 · sync goes here first · now: {config.mask(cfg['RPC_URL']) or 'not set'}"
                             f"{src}", type="password", placeholder="https://rpc.elysium.kinetiq.xyz")
-        call = st.text_input(f"RPC 2 · works alongside RPC 1 (Alchemy API key, or any RPC link) · now: "
+        call = t_conn.text_input(f"RPC 2 · works alongside RPC 1 (Alchemy API key, or any RPC link) · now: "
                              f"{config.mask(cfg['CALL_RPC_URL']) or 'not set: RPC 1 does everything'}",
                              type="password", placeholder="your Alchemy API key, or https://…",
                              help="With two RPCs, price reads are shared between them, and whichever one "
                                   "rate limits or runs out of quota rests while the other carries on (sync too).")
         now_pub = "publish link set" if cfg["VERCEL_PUBLISH_URL"] else \
             "Blob token set (these expire: use the publish link)" if cfg["VERCEL_BLOB_TOKEN"] else "not set"
-        blob = st.text_input(f"Web showcase · publish link · {now_pub}", type="password",
+        blob = t_web.text_input(f"Web showcase · publish link · {now_pub}", type="password",
                              placeholder="https://<your site>.vercel.app/api/publish?key=…",
                              help="Your site's publish link (README: Web showcase). With it, the worker uploads a "
                                   "read-only copy of the boards after each ranking. Labels, notes, the watchlist "
                                   "and keys never go out. A Blob read-write token works here too, until it expires.")
-        a, b, c = st.columns(3)
+        slot = ui.setting_slots({"Ranking": t_rank, "Sync and quota": t_sync, "Web showcase": t_web})
         since_launch = int((time.time() - config.CHAIN_LAUNCH_TS) / 86400) + 1
         vals = {
-            "BACKFILL_DAYS": a.text_input("History to load (days)", cfg["BACKFILL_DAYS"],
+            "BACKFILL_DAYS": slot("BACKFILL_DAYS").text_input("History to load (days)", cfg["BACKFILL_DAYS"],
                                           help=f"0 loads from block 1 (chain genesis, 19 Oct 2026; public mainnet 9 Nov 2026, "
                                                f"{since_launch} days ago). More history = more blocks to sync."),
-            "METRIC_DAYS": b.text_input("Performance window (days)", cfg["METRIC_DAYS"],
+            "METRIC_DAYS": slot("METRIC_DAYS").text_input("Performance window (days)", cfg["METRIC_DAYS"],
                                         help="Every figure covers this many days; a wallet needs Min closed "
                                              "positions inside it to be ranked at all."),
-            "ACTIVE_DAYS": c.text_input("Leave out wallets idle for (days, 0 = never)", cfg["ACTIVE_DAYS"],
+            "ACTIVE_DAYS": slot("ACTIVE_DAYS").text_input("Leave out wallets idle for (days, 0 = never)", cfg["ACTIVE_DAYS"],
                                         help="Wallets with no LP action for this long aren't ranked or shown."),
-            "MIN_CLOSED": a.text_input("Min closed positions", cfg["MIN_CLOSED"],
+            "MIN_CLOSED": slot("MIN_CLOSED").text_input("Min closed positions", cfg["MIN_CLOSED"],
                                        help="1 is the default: the chain is young. Raise it once the board is noisy."),
-            "EARLY_MINUTES": c.text_input("Early LP window (minutes after a launch)", cfg.get("EARLY_MINUTES") or "30",
+            "EARLY_MINUTES": slot("EARLY_MINUTES").text_input("Early LP window (minutes after a launch)", cfg.get("EARLY_MINUTES") or "30",
                                           help="A wallet that opens a position in an ElysiumPad launch pool within "
                                                "this many minutes of the locked position counts as early."),
-            "MULTIDAY_HOURS": b.text_input("Multiday from (median hold, hours)", cfg["MULTIDAY_HOURS"],
+            "MULTIDAY_HOURS": slot("MULTIDAY_HOURS").text_input("Multiday from (median hold, hours)", cfg["MULTIDAY_HOURS"],
                                            help="Wallets whose trades' median hold reaches this are Multiday "
                                                 "players; below it, Degen players."),
-            "SELL_SLIPPAGE_PCT": c.text_input("Real PnL slippage %", cfg["SELL_SLIPPAGE_PCT"]),
-            "SCORE_POSITIONS_PER_RUN": a.text_input("Positions priced per run", cfg["SCORE_POSITIONS_PER_RUN"]),
-            "SYNC_MINUTES": b.text_input("Minutes between syncs", cfg["SYNC_MINUTES"]),
-            "RPC_WORKERS": c.text_input("Parallel RPC requests", cfg["RPC_WORKERS"]),
-            "PUBLISH_MINUTES": a.text_input("Web showcase: upload every (minutes)", cfg["PUBLISH_MINUTES"],
+            "SELL_SLIPPAGE_PCT": slot("SELL_SLIPPAGE_PCT").text_input("Real PnL slippage %", cfg["SELL_SLIPPAGE_PCT"]),
+            "SCORE_POSITIONS_PER_RUN": slot("SCORE_POSITIONS_PER_RUN").text_input("Positions priced per run", cfg["SCORE_POSITIONS_PER_RUN"]),
+            "SYNC_MINUTES": slot("SYNC_MINUTES").text_input("Minutes between syncs", cfg["SYNC_MINUTES"]),
+            "RPC_WORKERS": slot("RPC_WORKERS").text_input("Parallel RPC requests", cfg["RPC_WORKERS"]),
+            "PUBLISH_MINUTES": slot("PUBLISH_MINUTES").text_input("Web showcase: upload every (minutes)", cfg["PUBLISH_MINUTES"],
                                             help="Each upload is one write to your Vercel Blob store; fewer "
                                                  "uploads keep you well inside the free plan."),
-            "RPC_CALLS_PER_DAY": b.text_input("RPC calls per day (0 = no limit)", cfg["RPC_CALLS_PER_DAY"],
+            "RPC_CALLS_PER_DAY": slot("RPC_CALLS_PER_DAY").text_input("RPC calls per day (0 = no limit)", cfg["RPC_CALLS_PER_DAY"],
                                               help="All of the worker's RPC calls, counted per UTC day. Once "
                                                    "reached, pricing waits for the next day; sync and the board "
                                                    "carry on. What matters most is priced first. Alchemy's free "
                                                    "plan is about 30M compute units a month: ~35,000 calls a day."),
-            "CALL_SPLIT": c.selectbox("With two RPCs, price reads go to", CALL_SPLITS,
+            "CALL_SPLIT": slot("CALL_SPLIT").selectbox("With two RPCs, price reads go to", CALL_SPLITS,
                                       index=CALL_SPLITS.index(cfg["CALL_SPLIT"]) if cfg["CALL_SPLIT"] in CALL_SPLITS
                                       else 0, format_func=CALL_SPLIT_NAME.get,
                                       help="Put the price reads on the RPC with the bigger quota; the other one "
@@ -1209,14 +1161,25 @@ def settings():
                     w.kick()
                 st.success("Saved. Sync restarts with the new settings.")
     w = background_worker()
-    c1, c2 = st.columns([1, 5])
-    if c1.button("Sync now", disabled=w is None):
-        w.kick()
-        st.toast("Sync started")
-    c2.caption(f"Worker: {w.state if w else 'off'}" + (f" · error: {w.error}" if w and w.error else "")
+    st.markdown("#### Sync")
+    with st.container(horizontal=True):
+        if st.button("Sync now", disabled=w is None, icon=":material/sync:"):
+            w.kick()
+            st.toast("Sync started")
+        test = st.button("Test connection", icon=":material/network_check:")
+    if test:
+        links = [(name, url) for name, url in [("RPC 1", cfg["RPC_URL"]), ("RPC 2", cfg["CALL_RPC_URL"])] if url]
+        if not links:
+            st.warning("No RPC saved yet.")
+        for name, url in links:
+            with st.spinner(f"Testing {name}…"):
+                ok, text = check_rpc(url)
+            (st.success if ok and "couldn't" not in text else st.warning if ok else st.error)(f"{name}: {text}")
+    st.caption(f"Worker: {w.state if w else 'off'}" + (f" · error: {w.error}" if w and w.error else "")
                + f" · syncs every {cfg['SYNC_MINUTES']} min · page refreshes every {LIVE_SECONDS}s")
     if w:
-        st.code("\n".join(list(w.logs)[-80:]) or "(no log yet)", language=None)
+        with st.expander("Sync log", expanded=bool(w.error)):
+            st.code("\n".join(list(w.logs)[-80:]) or "(no log yet)", language=None)
     slf = stt.get("smart_lp") or {}
     if slf.get("url") or slf.get("saved") or slf.get("ranked"):
         st.caption(f"RH Smart LP Finder: {slf.get('saved', 0)} saved wallets and {slf.get('ranked', 0)} wallets from "
@@ -1288,15 +1251,15 @@ def early_tab():
         st.info("No early LPs yet. They show up after a sync sees a position minted to the ElysiumPad locker.")
         return
     now = time.time()
-    st.dataframe(pd.DataFrame({
-        "Wallet": [r["owner"] for r in rows],
+    ui.wallet_table(pd.DataFrame({
+        "Wallet": [short(r["owner"]) for r in rows],
         "Pool": [short(r["pool"]) if r["pool"] else "–" for r in rows],
         "Opened": [dur(now - r["open_ts"]) + " ago" if r["open_ts"] else "" for r in rows],
         "Deposited": [r["dep_usd"] for r in rows],
-        "PnL": [r["pnl_usd"] for r in rows],
+        "PnL": [None if r["pnl_usd"] is None else round(r["pnl_usd"], 2) + 0.0 for r in rows],
         "Open": ["yes" if r["close_ts"] is None else "" for r in rows],
         "Explorer": [f"{config.EXPLORER}/address/{r['owner']}" for r in rows],
-    }), hide_index=True, **stretch(st.dataframe), column_config={
+    }), [r["owner"] for r in rows], "early_grid", dossier, column_config={
         "Deposited": st.column_config.NumberColumn(format="$%.0f"),
         "PnL": st.column_config.NumberColumn(format="$%.0f"),
         "Explorer": st.column_config.LinkColumn(display_text="open ↗"),
@@ -1304,89 +1267,71 @@ def early_tab():
 
 
 # ----------------------------------------------------------------- page ---
-def main():
-    css()
-    background_worker()
-    live_header()
-    stt = st.session_state.get("status") or {}
-    top = st.columns([6, 1.3])
-    top[1].toggle("Real PnL", key="real", help="Charge every position for selling back the token it returns")
-    if st.session_state.get("real"):
-        fee = f"{stt['sell_fee'] * 100:.2f}" if stt.get("sell_fee") else "–"
-        st.markdown(f'<div class="mode"><b>Real PnL on.</b> Every figure is charged for selling back the token side a '
-                    f'position returns (median <b>{fee}%</b>: pool fee + {stt.get("slippage", 1)}% slippage), and the '
-                    f'board is re-ranked on those numbers.</div>', unsafe_allow_html=True)
-    real = st.session_state.get("real", False)
-    t_multi, t_degen, t_day, t_pools, t_dna, t_twin, t_watch, t_early, t_set = st.tabs(
-        ["Multiday", "Degen", "Last 24h", "Pools", "🧬 Strategy DNA", "Twin finder", "Watchlist", "Early", "Settings"])
-    for tab, kind in ((t_multi, "multiday"), (t_degen, "degen")):
-        with tab:
-            live_board("real" if real else "raw", kind, kind=kind)
-            with st.expander("Field guide: what every column means"):
-                field_guide()
-    with t_day:
-        live_board("d1real" if real else "d1raw", "day", top=100)
-    with t_pools:
-        pools_tab()
-    with t_dna:
-        strategy_dna_tab()
-    with t_twin:
-        twins()
-    with t_watch:
-        watchlist()
-    with t_early:
-        early_tab()
-    with t_set:
-        settings()
-
-
 def strategy_dna_tab():
     import strategy_dna
-    st.subheader("🧬 LP Smart Money Strategy DNA")
-    c1, c2, c3 = st.columns(3)
-    days = c1.selectbox("Window (hari)", [7, 14, 30, 90], index=2, key="dna_days")
-    min_cl = c2.number_input("Min posisi closed", min_value=2, max_value=50, value=5, step=1, key="dna_min_cl")
-    excl_trap = c3.checkbox("Buang Investor-A Trap", value=True, key="dna_excl_trap")
-    con = db.connect()
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        days = st.selectbox("Closed in the last", [7, 14, 30, 90], key=ui.K("dna_days", 30), format_func=lambda d: f"{d} days", width=150)
+        min_cl = st.number_input("Min closed positions", min_value=2, max_value=50, step=1, key=ui.K("dna_min_cl", 5), width=170)
+        excl_trap = st.checkbox("Leave out tail-loss traps", key=ui.K("dna_excl_trap", True),
+                                help="Wallets that win often with small gains and then lose far more on a few positions.")
+    con = conn()
     pb = strategy_dna.top_wallets_playbook(con, limit=15, days=int(days), min_closed=int(min_cl), exclude_traps=excl_trap)
-    coh = pb["cohort"]
-    m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("Wallet Konsisten", f"{coh['wallets_studied']}", f"−{coh['traps_filtered_out']} trap")
-    m2.metric("Dominant Style", coh["dominant_archetype"])
-    m3.metric("Median Range", f"{coh['median_range_pct']}%" if coh["median_range_pct"] is not None else "–")
-    m4.metric("Median Hold", f"{coh['median_hold_hours']}j" if coh["median_hold_hours"] is not None else "–")
-    m5.metric("Median Fee Share", f"{coh['median_fee_share_pct']}%" if coh["median_fee_share_pct"] is not None else "–")
-
-    wallets = pb["wallets"]
-    if wallets:
-        rows = [{
-            "Wallet": w["addr"][:8] + "…" + w["addr"][-4:],
-            "Style": w["range_archetype"],
-            "Alpha": w["alpha_source"],
-            "Verdict": w["verdict"],
-            "Closed": w["n_closed"],
-            "Win%": w["win_rate_pct"],
-            "Payoff": f"{w['payoff_ratio']}x" if w["payoff_ratio"] is not None else "∞",
-            "Exp/pos ($)": w["expectancy_usd"],
-            "PnL ($)": w["total_pnl_usd"],
-            "Fee%": w["fee_share_pct"],
-            "Range%": w["median_range_pct"],
-            "Hold(j)": w["median_hold_hours"],
-        } for w in wallets]
-        st.dataframe(rows, use_container_width=True, hide_index=True)
-
-    st.markdown("---")
-    opts = [w["addr"] for w in wallets]
-    pick = st.selectbox("Pilih wallet untuk bedah DNA detail", ["(ketik manual di bawah)"] + opts, key="dna_pick")
-    manual = st.text_input("Atau paste alamat wallet 0x…", value="" if pick != "(ketik manual di bawah)" else "", key="dna_manual")
-    target = manual.strip() if manual.strip() else (pick if pick != "(ketik manual di bawah)" else "")
+    coh, wallets = pb["cohort"], pb["wallets"]
+    val = lambda v, unit: "–" if v is None else dur(v * 3600) if unit == " h" else f"{v:.0f}{unit}"  # noqa: E731
+    st.markdown("#### What the consistent winners have in common")
+    if not wallets:
+        st.info("No wallet has enough closed, profitable positions in this window yet.")
+    else:
+        ui.figures([("Wallets studied", coh["wallets_studied"]), ("Traps left out", coh["traps_filtered_out"]),
+                    ("Most common style", str(coh["dominant_archetype"]).capitalize()), ("Typical range", val(coh["median_range_pct"], "%")),
+                    ("Typical hold", val(coh["median_hold_hours"], " h")), ("Profit from fees", val(coh["median_fee_share_pct"], "%"))])
+        ui.wallet_table(pd.DataFrame([{
+            "Wallet": short(w["addr"]), "PnL": usd(w["total_pnl_usd"]), "Style": w["range_archetype"].capitalize(),
+            "Profit from": w["alpha_source"].capitalize(), "Verdict": w["verdict"].capitalize(), "Closed": w["n_closed"],
+            "Win": pct(w["win_rate_pct"]), "Win ÷ loss": "∞" if w["payoff_ratio"] is None else f"{w['payoff_ratio']}×",
+            "Per position": usd(w["expectancy_usd"]), "From fees": val(w["fee_share_pct"], "%"), "Range": range_fmt(w["median_range_pct"]),
+            "Hold": val(w["median_hold_hours"], " h")} for w in wallets]), [w["addr"] for w in wallets], "dna_grid", dossier,
+            column_config={"Win ÷ loss": col("Column", "Win ÷ loss", help="Average win over average loss."),
+                           "Per position": col("Column", "Per position", help="Average PnL of one closed position.")})
+    st.markdown("#### One wallet in detail")
+    c1, c2 = st.columns(2)
+    pick = c1.selectbox("From the table above", [w["addr"] for w in wallets], format_func=short, index=None, placeholder="Pick a wallet…",
+                        key="dna_pick")
+    typed = c2.text_input("…or any address", key=ui.K("dna_addr", ""), placeholder="0x…")
+    target = typed.strip() or pick
     if target:
         dna = strategy_dna.wallet_strategy_dna(con, target, days=int(days))
-        for b in dna.get("playbook_bullets") or []:
-            st.markdown(f"- {b}")
-        if dna.get("top_pools"):
-            st.caption("Top Pools wallet ini:")
-            st.dataframe(dna["top_pools"], use_container_width=True, hide_index=True)
+        if not dna.get("n_closed"):
+            st.info(f"No closed, priced position of {short(target)} in this window.")
+        else:
+            st.markdown("\n".join(f"- {b.replace('$', chr(92) + '$')}" for b in ui.dna_points(dna)))
+            if dna.get("top_pools"):
+                st.markdown("**Its best pools**")
+                st.dataframe(dna["top_pools"], hide_index=True, **stretch(st.dataframe))
+    con.close()
+
+
+PAGES = {"Wallets": wallets_page, "Pools": pools_tab, "Strategy DNA": strategy_dna_tab, "Twin finder": twins,
+         "Early LPs": early_tab, "Watchlist": watchlist, "Settings": settings}
+USES_REAL = ("Wallets", "Twin finder", "Watchlist")
+
+
+def main():
+    ui.css(ACCENT)
+    background_worker()
+    ui.keep()
+    ui.keep("board")
+    live_header()
+    stt = st.session_state.get("status") or {}
+    with st.container(horizontal=True, vertical_alignment="center", key="navrow"):
+        page = ui.nav(list(PAGES))
+        if page in USES_REAL:
+            st.toggle("Real PnL", key=ui.K("real", False), help="Charge every position for selling back the token it returns")
+    if st.session_state.get("real") and page in USES_REAL:
+        fee = f"{stt['sell_fee'] * 100:.2f}" if stt.get("sell_fee") else "–"
+        st.markdown(f'<div class="mode"><b>Real PnL.</b> Every figure pays for selling back the token a position returns (typically '
+                    f'{fee}%: pool fee + {stt.get("slippage", 1)}% slippage), and wallets are re-ranked on that.</div>', unsafe_allow_html=True)
+    PAGES[page]()
 
 
 main()

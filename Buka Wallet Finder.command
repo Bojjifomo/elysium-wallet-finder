@@ -68,7 +68,7 @@ saved_hash=""
 [ -f "$stamp" ] && saved_hash="$(cat "$stamp")"
 
 streamlit_ok=0
-if "$py" -c "import streamlit, sys; v = tuple(int(x) for x in streamlit.__version__.split('.')[:2]); sys.exit(0 if v >= (1, 40) else 1)" 2>/dev/null; then
+if "$py" -c "import streamlit, sys; v = tuple(int(x) for x in streamlit.__version__.split('.')[:2]); sys.exit(0 if v >= (1, 56) else 1)" 2>/dev/null; then
   streamlit_ok=1
 fi
 

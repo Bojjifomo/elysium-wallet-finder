@@ -83,6 +83,25 @@ python3 finder.py status
 python3 finder.py publish                 # upload etalase web, atau --out board.json
 ```
 
+## Tampilan
+
+Keempat finder (RH, Elysium, Ink, Solana) tampilannya sama, bedanya warna: RH hijau
+lime, Elysium emas, Ink ungu, Solana hijau toska. Finder lain yang lagi jalan di Mac
+yang sama muncul sebagai link di kanan atas.
+
+- **Wallets**: pilih Multiday / Degen / Last 24h, terus preset atau **Filters**.
+  Filter yang nyala muncul sebagai tombol kecil; klik buat nyopot.
+- **Overview** cuma nunjukin kolom yang penting. Kolom lainnya ada di pilihan
+  sebelahnya: Performance, History, Style, Copying, Every column.
+- **Klik satu baris** buat buka wallet: ringkasan plus-minusnya, grafik PnL, posisi,
+  semua angka, label dan catatan. **Next / Previous** pindah wallet tanpa nutup;
+  **Find similar** dan **Strategy DNA** langsung kebuka buat wallet itu.
+- **Status di kanan atas**: klik buat liat sync, antrean, dan history yang ke-load.
+- Database masih kosong? Halaman Wallets nunjukin langkahnya. **Test connection** di
+  Settings ngecek RPC lu nyambung ke chain yang bener.
+
+Bagian tampilan ada di `ui.py`, isinya sama di keempat repo.
+
 ## Isi app
 
 Sama polanya kayak RH Wallet Finder: papan **Multiday** / **Degen** / **Last 24h**,
@@ -92,7 +111,7 @@ filter, preset, Real PnL, Twin finder, Watchlist, Settings. Yang diganti:
 | --- | --- |
 | ETH + USDG | HYPE + USDC |
 | Explorer Blockscout Robinhood | [Elyscan](https://elyscan.live) |
-| Tab vs RH Discovery | Tab **Early**: wallet yang LP di pool launch dalam `EARLY_MINUTES` (default 30) setelah posisi locker |
+| Tab vs RH Discovery | Halaman **Early LPs**: wallet yang LP di pool launch dalam `EARLY_MINUTES` (default 30) setelah posisi locker |
 | LP Agent, RH Smart LP Finder | nggak ada (LP Agent cuma Solana + Robinhood Chain) |
 
 `Min closed` default **1** (chain-nya muda; naikin di Settings kalau papannya berisik).

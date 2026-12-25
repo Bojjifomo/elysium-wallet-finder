@@ -153,7 +153,7 @@ def wallet_detail(con, addr):
         pl = pools.get(p["pool"]) or {}
         p["pair"] = "/".join((tok.get(pl.get(c)) or {}).get("symbol") or "?" for c in ("c0", "c1"))
         p["fee_tier"] = pl.get("fee")
-        p["range"] = M.range_pct(p)
+        p["range"] = None if p["tu"] is None or p["tl"] is None else M.range_pct(p)  # not read from the chain yet
         pos.append(p)
     w = con.execute("SELECT * FROM wallets WHERE addr=?", (addr,)).fetchone()
     lab = con.execute("SELECT * FROM labels WHERE addr=?", (addr,)).fetchone()

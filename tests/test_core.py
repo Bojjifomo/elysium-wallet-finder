@@ -1397,6 +1397,8 @@ class AppTest(unittest.TestCase):
             from streamlit.testing.v1 import AppTest as StAppTest
         except ImportError:
             self.skipTest("streamlit not installed")
+        if not hasattr(StAppTest, "segmented_control"):
+            self.skipTest("this Streamlit is too old to test the app")
         import os
         with tempfile.TemporaryDirectory() as d:
             old = {k: os.environ.get(k) for k in ("RHWF_DB", "RHWF_NO_WORKER", "SMART_LP_FINDER_DIR")}
@@ -1407,9 +1409,8 @@ class AppTest(unittest.TestCase):
                 at = StAppTest.from_file(str(Path(__file__).resolve().parents[1] / "streamlit_app.py"),
                                          default_timeout=60).run()
                 self.assertFalse(at.exception, at.exception)
-                self.assertEqual([t.label for t in at.tabs],
-                                 ["Multiday", "Degen", "Last 24h", "Pools", "🧬 Strategy DNA", "Twin finder",
-                                  "Watchlist", "Early", "Settings"])
+                self.assertEqual(at.button_group(key="nav").options,
+                                 ["Wallets", "Pools", "Strategy DNA", "Twin finder", "Early LPs", "Watchlist", "Settings"])
                 self.assertTrue(any("WALLET FINDER" in m.value for m in at.markdown))
             finally:
                 config.DB_PATH = orig
