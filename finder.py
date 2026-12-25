@@ -279,6 +279,26 @@ def _ours_on(port):
     return out
 
 
+FINDER_PORTS = range(8501, 8505)  # RH, Elysium, Ink, Solana: never borrow another finder's port
+
+
+def _holder(port):
+    """What sits on a port, for the message: " (Python, pid 123, folder /x)", or "" when lsof can't tell."""
+    import subprocess
+
+    def run(*cmd):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    pid = next(iter(run("lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN").split()), "")
+    if not pid.isdigit():
+        return ""
+    name = Path(run("ps", "-o", "comm=", "-p", pid).strip()).name
+    cwd = next((ln[1:] for ln in run("lsof", "-a", "-p", pid, "-d", "cwd", "-Fn").splitlines() if ln.startswith("n")), "")
+    return f" ({name}, pid {pid}" + (f", folder {cwd}" if cwd else "") + ")"
+
+
 def _free_port(port):
     """The port to run on: an older Wallet Finder still holding it (e.g. one
     from before a git pull) is stopped; anything else there, the next free port."""
@@ -308,8 +328,8 @@ def _free_port(port):
         if _port_free(port):
             return port
     for p in range(port + 1, port + 20):
-        if _port_free(p):
-            print(f"Port {port} is taken by another program, using {p} instead.")
+        if p not in FINDER_PORTS and _port_free(p):
+            print(f"Port {port} is taken by another program{_holder(port)}, using {p} instead.")
             return p
     sys.exit(f"Ports {port}–{port + 19} are all taken. Close what uses them, or run: python3 finder.py app --port 8600")
 
