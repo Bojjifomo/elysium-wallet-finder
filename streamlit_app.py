@@ -345,7 +345,8 @@ def column_config(keys, days):
     """Column titles + help; {d} in a title is the window in days."""
     cfg = {}
     if "curve" in keys:
-        cfg["curve"] = st.column_config.LineChartColumn("PnL line", width="small", help="Realized PnL adding up over the window.",
+        cfg["curve"] = st.column_config.LineChartColumn("PnL line", width="small", help="Realized PnL adding up over the window, from every "
+                                                        "position read so far. PnL can cover fewer days while a wallet is still being read.",
                                                         **({"color": ui.POS} if _accepts(st.column_config.LineChartColumn, "color") else {}))
     for k, label, group, _, helptext in COLS:
         if k not in keys:

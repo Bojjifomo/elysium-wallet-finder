@@ -64,6 +64,11 @@ class UiTest(unittest.TestCase):
                                    30, lambda s: "")
         self.assertEqual(len(bad), 4)
         self.assertTrue(any("-$900" in x or "$900" in x for x in bad))
+        # read for half a day only: no praise for steadiness, and it says so
+        good, bad = ui.read_wallet({"net": 173, "closed_trades": 40, "win_pos": 89, "pf": 99, "dd": 0, "daily": 100,
+                                    "priced_from": ui.time.time() - 43200}, 30, lambda s: "")
+        self.assertEqual(good, ["Made $173 on closed positions in the last 0.5 days, winning 89% of them."])
+        self.assertIn("0.5 of 30 days", bad[0])
         self.assertEqual(ui.read_wallet({"net": None}, 30, str)[0], [])
 
     def test_curves_add_up(self):

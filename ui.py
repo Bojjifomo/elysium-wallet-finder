@@ -548,20 +548,27 @@ def read_wallet(m, days, dur):
     net, op = m.get("net") or 0, m.get("float") or 0
     n = m.get("closed_trades", m.get("closed")) or 0
     win, pf, dd = m.get("win_pos"), m.get("pf"), m.get("dd")
+    seen = (time.time() - m["priced_from"]) / 86400 if m.get("priced_from") else days  # days of it read so far
+    partial = seen < days / 2
+    span = f"the last {seen:.1f} days" if seen < days - 0.5 else f"{days:g} days"
+    if m.get("window_loss") is not None:
+        bad.append(f"Over the whole {days:g} days its pools add up to a loss.")
+    if partial:
+        bad.append(f"Only its last {seen:.1f} of {days:g} days are read so far; older losses may be missing here.")
     if net > 0:
-        good.append(f"Made {_money(net)} on closed positions in {days:g} days"
+        good.append(f"Made {_money(net)} on closed positions in {span}"
                     + (f", winning {win:.0f}% of them." if win is not None else "."))
     else:
-        bad.append(f"Lost {_money(-net)} on closed positions in {days:g} days." if net < 0 else "No realized profit in this window.")
-    if pf is not None and n >= 5 and pf >= 2:
-        good.append("Has no losing trade yet." if pf >= 99 else f"Winning trades made {pf:.1f}× what losing ones lost.")
+        bad.append(f"Lost {_money(-net)} on closed positions in {span}." if net < 0 else "No realized profit in this window.")
+    if pf is not None and n >= 5 and pf >= 2 and not partial:
+        good.append("Lost next to nothing on its closed trades." if pf >= 99 else f"Winning trades made {pf:.1f}× what losing ones lost.")
     elif pf is not None and 0 < pf < 1.2 and net > 0:
         bad.append(f"Thin edge: wins are only {pf:.2f}× the losses.")
-    if dd is not None and dd > -5 and n >= 10:
+    if dd is not None and dd > -5 and n >= 10 and not partial:
         good.append(f"Steady: its deepest drop was {abs(dd):.1f}% of the capital used.")
     elif dd is not None and dd <= -25:
         bad.append(f"Swings hard: its deepest drop was {abs(dd):.0f}% of the capital used.")
-    if m.get("daily") is not None and m["daily"] >= 80 and n >= 10:
+    if m.get("daily") is not None and m["daily"] >= 80 and n >= 10 and not partial:
         good.append(f"{m['daily']:.0f}% of its days with closes ended in profit.")
     if m.get("copy") == "✓":
         good.append(f"Slow enough to follow by hand (typical hold {dur(m.get('duration'))}).")
@@ -571,7 +578,7 @@ def read_wallet(m, days, dur):
         bad.append(f"Only {n} closed trade{'s' * (n != 1)}, so the score can still move a lot.")
     if op < 0 and -op > max(50, 0.3 * max(net, 0)):
         bad.append(f"Open positions are down {_money(-op)}, not counted as a loss yet.")
-    if m.get("momentum") is not None and net > 0 and days > 7:
+    if m.get("momentum") is not None and net > 0 and seen > 7:
         if m["momentum"] >= 0.9 and (m.get("span_days") or 0) > 9:
             bad.append("Nearly all of its profit came in the last 7 days.")
         elif m["momentum"] < 0.05:
